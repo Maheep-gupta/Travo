@@ -11,9 +11,11 @@
 // version pin doesn't cover transitive packages: see docs/DEPLOYMENT.md step 5
 // for generating a deno.lock.
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
+import { isRejection, parsePairRequest, readCapped } from "./request.ts";
 
-// Mirrors PairingTicket.code in packages/contracts/src/host.ts.
-const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+// One response for unknown, used, expired, revoked and mid-redemption codes,
+// so the status can't tell an attacker that a guessed code is live.
+const INVALID = { error: "invalid_or_expired_code" };
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -36,48 +38,50 @@ function randomPassword(): string {
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
-
-  let body: { code?: unknown; platform?: unknown; connector_version?: unknown };
   try {
-    body = await req.json();
+    const text = await readCapped(req.body);
+    if (isRejection(text)) return json(text.status, { error: text.error });
+    const parsed = parsePairRequest(text);
+    if (isRejection(parsed)) return json(parsed.status, { error: parsed.error });
+    const { code, platform, connectorVersion } = parsed;
+
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, secretKey(), {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const { data: hostId, error: peekError } = await admin.rpc("peek_host_pairing", { p_code: code });
+    if (peekError) return json(500, { error: "pairing_failed" });
+    if (!hostId) return json(400, INVALID);
+
+    const email = `host-${hostId}@hosts.tavro.invalid`;
+    const password = randomPassword();
+    const { data: created, error: createError } = await admin.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      app_metadata: { mc_role: "host", host_id: hostId },
+    });
+    // The host's login already exists: another request is redeeming this code
+    // right now (or one died before cleanup). Answer like any unusable code.
+    if (createError?.code === "email_exists" || createError?.code === "user_already_exists") return json(400, INVALID);
+    if (createError || !created.user) return json(500, { error: "pairing_failed" });
+
+    const { data: claimed, error: claimError } = await admin.rpc("claim_host_pairing", {
+      p_code: code,
+      p_auth_user_id: created.user.id,
+      p_platform: platform,
+      p_connector_version: connectorVersion,
+    });
+    if (claimError || claimed !== true) {
+      // Lost a race (code used/expired/revoked meanwhile): remove the orphan login.
+      await admin.auth.admin.deleteUser(created.user.id);
+      return json(400, INVALID);
+    }
+
+    return json(200, { host_id: hostId, email, password });
   } catch {
-    return json(400, { error: "invalid_json" });
+    // Missing secret key, Auth/PostgREST unreachable, a broken body stream:
+    // a plain 500, never an unhandled throw.
+    return json(500, { error: "pairing_failed" });
   }
-  const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
-  if (!CODE_RE.test(code)) return json(400, { error: "invalid_code" });
-  const platform = typeof body.platform === "string" ? body.platform.slice(0, 50) : "unknown";
-  const connectorVersion = typeof body.connector_version === "string" ? body.connector_version.slice(0, 50) : "unknown";
-
-  const admin = createClient(Deno.env.get("SUPABASE_URL")!, secretKey(), {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  const { data: hostId, error: peekError } = await admin.rpc("peek_host_pairing", { p_code: code });
-  if (peekError) return json(500, { error: "pairing_failed" });
-  // Same response for unknown, used and expired codes.
-  if (!hostId) return json(400, { error: "invalid_or_expired_code" });
-
-  const email = `host-${hostId}@hosts.tavro.invalid`;
-  const password = randomPassword();
-  const { data: created, error: createError } = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    app_metadata: { mc_role: "host", host_id: hostId },
-  });
-  if (createError || !created.user) return json(409, { error: "pairing_failed" });
-
-  const { data: claimed, error: claimError } = await admin.rpc("claim_host_pairing", {
-    p_code: code,
-    p_auth_user_id: created.user.id,
-    p_platform: platform,
-    p_connector_version: connectorVersion,
-  });
-  if (claimError || claimed !== true) {
-    // Lost a race (code used/expired/revoked meanwhile): remove the orphan login.
-    await admin.auth.admin.deleteUser(created.user.id);
-    return json(400, { error: "invalid_or_expired_code" });
-  }
-
-  return json(200, { host_id: hostId, email, password });
 });

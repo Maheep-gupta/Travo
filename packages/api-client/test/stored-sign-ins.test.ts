@@ -215,6 +215,13 @@ describe("reads pinned to a user (L3)", () => {
     expect(restRequests().map((r) => r.authorization)).toEqual([`Bearer ${accessToken(A)}`]);
   });
 
+  it("filters the pinned session list by owner, so the owner/updated_at index can serve it", async () => {
+    const api = await signedInAs(A);
+    await api.listSessions({ asUser: A });
+    const [list] = restRequests();
+    expect(new URL(list?.url ?? "http://x").searchParams.get("owner_id")).toBe(`eq.${A}`);
+  });
+
   it("saves preferences as the pinned user, never as the account stored beside it", async () => {
     const api = await signedInAs(A);
     await api.saveNotificationPrefs({ ...DEFAULT_NOTIFICATION_PREFS, on_failed: false }, { asUser: A });

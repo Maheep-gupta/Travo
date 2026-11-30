@@ -6,7 +6,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyMigration, as, createOwner, freshDatabase, insertSql, migrationFiles, pairHost, sessionRow, upsertSql, type Host, type Owner } from "./harness.js";
 
-const [v1, v2, v3, ownerFix, hardening, v4] = migrationFiles();
+const [v1, v2, v3, ownerFix, hardening, v4, listIndex] = migrationFiles();
 let pg: PGlite;
 let owner: Owner;
 let host: Host;
@@ -15,7 +15,7 @@ const ext = `pre-v3-${randomUUID()}`;
 const version = async () => (await pg.query<{ v: number }>("select schema_version as v from public.app_meta")).rows[0]?.v;
 
 beforeAll(async () => {
-  if (!v1 || !v2 || !v3 || !ownerFix || !hardening || !v4) throw new Error("expected six migrations");
+  if (!v1 || !v2 || !v3 || !ownerFix || !hardening || !v4 || !listIndex) throw new Error("expected seven migrations");
   // On v1 alone no host could insert a session (fixed by 20261104000001), so a
   // v1 project with data has that fix: its body is v1-compatible.
   pg = await freshDatabase([v1, ownerFix]);
@@ -94,6 +94,19 @@ describe("upgrading a v1 database with data", () => {
     expect(pub.map((r) => r.t)).toEqual(["session_events", "sessions"]);
     const [meta] = (await pg.query<{ enabled: boolean }>("select transcripts_enabled as enabled from public.app_meta")).rows;
     expect(meta?.enabled).toBe(false);
+  });
+
+  it("the list index applies on top of v4 with data, keeps schema v4 and every row", async () => {
+    const count = async () => (await as<{ n: number }>(pg, owner.who, "select count(*)::int as n from public.sessions"))[0]?.n;
+    const before = await count();
+    expect(before).toBeGreaterThan(0);
+    await applyMigration(pg, listIndex ?? "");
+    expect(await version()).toBe(4);
+    expect(await count()).toBe(before);
+    const idx = (await pg.query<{ i: string }>("select indexname as i from pg_indexes where schemaname = 'public' and tablename = 'sessions' order by 1")).rows;
+    expect(idx.map((r) => r.i)).toEqual(["sessions_host_id_provider_external_id_key", "sessions_owner_updated_idx", "sessions_pkey"]);
+    // Re-running it (e.g. by hand in the SQL editor) is harmless.
+    await applyMigration(pg, listIndex ?? "");
   });
 });
 

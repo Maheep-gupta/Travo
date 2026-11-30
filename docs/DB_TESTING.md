@@ -4,6 +4,8 @@
 
 **Schema v4 (2026-11-12, D-026):** `rls.test.ts` expects `schema_version = 4` and has a case for the heartbeat's failure categories (known and unknown values, a category on a healthy report, a v3 connector's four-argument call, no owner UPDATE). Like the rest of the file it is **written, not yet run**. The PGlite layer (`supabase/sql-tests`) covers the same behaviour plus the v3 → v4 upgrade path at SQL level.
 
+**Session list index (2026-11-30):** migration `20261130000001_sessions_list_index.sql` adds `sessions_owner_updated_idx (owner_id, updated_at desc, id)` for the session list's order and drops v1's `sessions_owner_idx`, which it supersedes. Index only: no grants, policies or data change, and `schema_version` stays 4. Migration order is now v1, source_health, stale_write_guard, fix_set_owner_from_host, security_hardening, provider_error_kind, sessions_list_index. The PGlite layer checks that it applies on top of v4 with data, that the index has those columns, and (planner shape only, scans forced) that an owner-filtered list query reads it in order. Whether real Postgres's planner picks it under production row counts is **not verified**.
+
 ## Why it can't run here
 
 `test:db` (`supabase/tests/rls.test.ts`) needs `supabase start`, and that needs Docker. On this managed laptop the Docker engine doesn't respond, and endpoint protection must not be bypassed (spec 15.4). Installing WSL, Podman or another container runtime would also need IT approval, so it isn't attempted.

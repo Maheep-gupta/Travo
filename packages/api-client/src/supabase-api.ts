@@ -350,10 +350,12 @@ export function createSupabaseApi(config: ConnectionConfig, storage: KeyValueSto
       // stops at its end. Not last_activity_at: a live Claude Code session has
       // none (null), so it would sort below every ended one and be cut first.
       // id breaks ties at the cut-off, so the same sessions are kept on every poll.
+      // RLS still decides access; the explicit owner filter only lets Postgres
+      // read sessions_owner_updated_idx in order (RLS alone ORs two policies).
+      const base = client.from("sessions").select("*");
+      const owned = options?.asUser ? base.eq("owner_id", options.asUser) : base;
       const { data, error, status } = await withToken(
-        client
-          .from("sessions")
-          .select("*")
+        owned
           .order("updated_at", { ascending: false })
           .order("id")
           .limit(SESSION_LIST_LIMIT + 1),

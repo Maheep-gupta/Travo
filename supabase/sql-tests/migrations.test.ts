@@ -75,6 +75,7 @@ describe("migrations", () => {
       "20261104000001_fix_set_owner_from_host.sql",
       "20261105000001_security_hardening.sql",
       "20261112000001_provider_error_kind.sql",
+      "20261130000001_sessions_list_index.sql",
     ]);
     const [meta] = await as<{ schema_version: number }>(pg, anon, "select schema_version from public.app_meta");
     expect(meta?.schema_version).toBe(4);
@@ -91,6 +92,31 @@ describe("migrations", () => {
     )).rows;
     expect(rows.length).toBe(7);
     expect(rows.filter((r) => !r.relrowsecurity)).toEqual([]);
+  });
+
+  it("index the owner's session list in its order and drop the index it supersedes", async () => {
+    const rows = (await pg.query<{ indexname: string; indexdef: string }>(
+      "select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename = 'sessions' order by 1",
+    )).rows;
+    expect(rows.map((r) => r.indexname)).toEqual(["sessions_host_id_provider_external_id_key", "sessions_owner_updated_idx", "sessions_pkey"]);
+    expect(rows.find((r) => r.indexname === "sessions_owner_updated_idx")?.indexdef).toMatch(/\(owner_id, updated_at DESC, id\)$/);
+  });
+
+  it("can serve the list's order from the index when the query filters by owner_id", async () => {
+    // Planner shape only, on PGlite, with seq scan and sort disabled (the table
+    // is tiny). RLS alone ORs the two permissive SELECT policies (owner_id = …
+    // OR host_id = …), which rules out an ordered index scan; the explicit
+    // owner_id filter is what lets the index return the rows in order.
+    const plan = await pg.transaction(async (tx) => {
+      await tx.exec("set local enable_seqscan = off; set local enable_sort = off");
+      await tx.query("select set_config('role', 'authenticated', true), set_config('request.jwt.claims', $1, true)",
+        [JSON.stringify((ownerA.who as { claims: unknown }).claims)]);
+      const rows = (await tx.query<{ "QUERY PLAN": string }>(
+        "explain select * from public.sessions where owner_id = $1 order by updated_at desc, id limit 501", [ownerA.id])).rows;
+      return rows.map((r) => r["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).toContain("Index Scan using sessions_owner_updated_idx");
+    expect(plan).not.toContain("Sort");
   });
 });
 

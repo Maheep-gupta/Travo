@@ -31,6 +31,21 @@ The founder accepted this audit and authorized Phase 1: all local fixes needing 
 - **Fixed:** F3 (data folder), F6 (doc accuracy), F8 (documented as SECURITY risk 9).
 - **F12** (personal email in the public repo): your call.
 
+**Follow-up local work (after Phase 1, same day):**
+- **F5 / P1-7, partly:**
+  - pair-host now rejects null, non-object and oversized (over 1 KB) bodies with 400/413 instead of crashing.
+  - It validates the code alphabet strictly and returns one uniform 400 for every invalid, used or in-progress code; the 409 oracle is gone.
+  - Setup errors are caught.
+  - Pure validation module, unit-tested. **The function has still never executed** (Deno, Docker). Rate limiting is still open.
+- **F2, Windows:**
+  - The host.json ACL is cut to the current user's SID (inheritance removed) before the password is written. It fails closed if icacls can't run.
+  - Verified on this laptop: a plain file in the same folder grants Authenticated Users Modify; host.json shows only the user.
+  - Still plaintext; DPAPI/Keychain later.
+- **Performance:**
+  - Migration `20261130000001_sessions_list_index.sql` adds `(owner_id, updated_at desc, id)` and drops the redundant `sessions_owner_idx`. Schema version stays 4.
+  - The pinned list query now filters `owner_id` explicitly, so Postgres can read the index in order. RLS alone ORs two policies and forces a sort; RLS still decides access.
+  - Planner use is shown on PGlite only.
+
 **Verified on 2026-11-30 at the Phase 1 commit:**
 - Typecheck and lint pass.
 - 1423 tests pass, 1 skipped (POSIX permission test on Windows), across 76 files: `--project unit --project dom --project sql --maxWorkers=2`.

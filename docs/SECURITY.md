@@ -131,7 +131,7 @@
 ## Known gaps and risks
 
 1. **RLS unverified** until Docker works. This is the gate for enabling real data.
-2. **Host credentials** are stored as a JSON file. On Windows the `0600` file mode is advisory. Better: use the OS credential store (DPAPI or Keychain), not implemented. The file sits inside the git-ignored project folder.
+2. **Host credentials** are stored as a plaintext JSON file in the git-ignored data folder. Protected: other local accounts can't read it. On POSIX it is created `0600`; on Windows the temp file is created empty, its ACL is cut to the current user's SID only (inheritance removed, via `System32\icacls.exe`), and only then is the password written and the file renamed into place. If the ACL can't be narrowed, pairing fails rather than write a readable file. Not protected: anything running as the same user, administrators, backups or disk images, and a local user who can write the data folder itself (on a non-profile drive the folder may still grant Authenticated Users Modify, so they could delete or replace the file, though not read it). Better: the OS credential store (DPAPI or Keychain), not implemented.
 3. **Sign-ups are open** in local config (`enable_signup = true`). Other sign-ups can't see the owner's data because RLS isolates them. For a cloud or BYOS project, disable sign-ups after creating the owner account.
 4. **Revoking a host doesn't delete its Auth user.** Access is denied by RLS. A cleanup Edge Function would be good hygiene.
 5. **Brute-forcing pairing codes:** there are 32¹² possible codes and each lasts 10 minutes, so this is impractical. The `pair-host` function has no per-IP limit.
