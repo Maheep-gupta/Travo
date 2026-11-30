@@ -14,14 +14,15 @@ npm run e2e -w @mc/web
 - **Offline and deterministic.** It uses demo mode only, which is a seeded simulator. It never contacts the public internet or a Supabase project. A temporary Chrome profile is created and deleted on every run, and the server is closed in a `finally` block.
 - **Fault injection.** The harness calls `/__e2e/fail?pattern=<regex>`, after which the server answers matching `/assets/*` requests with HTTP 503. This is a genuine failed chunk download from the app's point of view, and it needs no test hooks in the app.
 
-## What it covers (65 checks)
+## What it covers (85 checks)
 
-- **Dashboard:** filtering by overview card, search and integration, separately and combined, plus the empty states.
+- **Dashboard:** filtering by state chip, by the "Need you" overview card, by search and by integration, separately and combined, plus the empty states. At 360px, the "Filters and sort" disclosure (aria-expanded, aria-controls, opening and closing the panel).
 - **Navigation:** opening details, Back and Forward, deep links, and unknown routes.
-- **Hosts and Settings:** host revocation with confirmation, and the Save/Discard logic in Settings.
+- **Hosts and Settings:** host revocation with confirmation, the Save/Discard logic for the six alert switches, and Diagnostics (a "Copy report" button; "Show report" shows a report without session titles or host names). The run never presses "Copy report", so it never writes the clipboard.
+- **Setup checklist:** `/setup` renders with demo labelling and an ordered list of steps, each with a title and a text state.
 - **Page failure (regression):** a lazily loaded page whose chunk fails shows "Couldn't load this page" inside the app shell. Retry keeps showing the error while the download still fails. Navigating away clears it, and after the network recovers, Retry loads the page without a full reload.
 - **Startup failure:** if the Supabase backend chunk fails after Connect, the app shows its own "Couldn't start" screen.
-- **Layout and accessibility:**
+- **Layout and accessibility** on the dashboard, a session page, Hosts, Settings and the setup checklist:
   - no horizontal overflow at 360px and 390px
   - accessible names on every control
   - visible focus indicators

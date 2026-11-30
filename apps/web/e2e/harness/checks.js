@@ -57,6 +57,12 @@ function choose(select, value) {
   select.dispatchEvent(new (W().Event)("change", { bubbles: true }));
 }
 const cards = () => $$(".session-card");
+const chip = (state) => $(`.state-chips .state-chip.st-${state}`);
+// The dashboard's selects are labelled by a visually hidden span inside their <label>.
+const filterSelect = (label) =>
+  $$(".filters-panel label")
+    .find((l) => l.querySelector(".sr-only")?.textContent === label)
+    ?.querySelector("select");
 const statuses = () => $$(".session-card .status").map((e) => e.textContent.trim());
 const path = () => W().location.pathname + W().location.search;
 const button = (text) => $$("button").find((b) => b.textContent.trim() === text);
@@ -86,35 +92,64 @@ async function dashboardChecks() {
   log($(".section-head h2")?.textContent === "Needs you", "the 'Needs you' section comes first");
   log(statuses().includes("Disconnected"), "a session on an offline host is shown as Disconnected");
 
-  $(".stat.g-working").click();
-  await until(() => $(".stat.g-working")?.getAttribute("aria-pressed") === "true" && statuses().every((s) => s === "Working"));
+  // Per-state filtering moved from overview cards to the state chips; "Need you" is still an overview card.
+  chip("running").click();
+  await until(() => chip("running")?.getAttribute("aria-pressed") === "true" && statuses().every((s) => s === "Working"));
   let st = statuses();
-  log(st.length > 0 && st.every((s) => s === "Working"), `'Working' card shows only Working sessions (${st.join(",")})`);
-  log(Number($(".stat.g-working strong").textContent) === st.length, "'Working' count equals the cards shown");
+  log(st.length > 0 && st.every((s) => s === "Working"), `'Working' state chip shows only Working sessions (${st.join(",")})`);
+  log(Number(chip("running").querySelector("b").textContent) === st.length, "'Working' chip count equals the cards shown");
 
   $(".stat.g-attention").click();
   await until(() => $(".stat.g-attention")?.getAttribute("aria-pressed") === "true" && !statuses().includes("Working"));
   st = statuses();
   log(st.length > 0 && st.every((s) => ["Needs approval", "Waiting for you", "Failed"].includes(s)), `'Need you' card filters correctly (${st.join(",")})`);
+  log(chip("running")?.getAttribute("aria-pressed") === "false", "choosing the 'Need you' card unpresses the state chip");
   $(".stat.g-attention").click();
   await until(() => cards().length === total);
   log(cards().length === total, "clicking the active overview card again clears the filter");
 
-  $(".stat.g-offline").click();
-  await until(() => $(".stat.g-offline")?.getAttribute("aria-pressed") === "true");
+  chip("disconnected").click();
+  await until(() => chip("disconnected")?.getAttribute("aria-pressed") === "true");
   type($(".search input"), "nightly");
   await until(() => $$(".sc-title").length === 1);
-  log($$(".sc-title").map((e) => e.textContent).join("|") === "Nightly data import", "overview filter + search combine");
-  choose($(".toolbar select"), "mock");
+  log($$(".sc-title").map((e) => e.textContent).join("|") === "Nightly data import", "state chip filter + search combine");
+  // Below 720px the selects sit behind the "Filters and sort" disclosure; open it as a user would.
+  $(".filters-toggle").click();
+  await until(() => $(".filters-toggle")?.getAttribute("aria-expanded") === "true" && filterSelect("Integration")?.offsetParent);
+  choose(filterSelect("Integration"), "mock");
   await until(() => /Showing 1 of/.test($(".active-filter")?.textContent || "") && path().includes("provider=mock"));
-  log($$(".sc-title").length === 1, "overview filter + search + integration filter combine");
+  log($$(".sc-title").length === 1, "state chip filter + search + integration filter combine");
   type($(".search input"), "zzzz-no-match");
   await until(() => $(".state h2"));
   log($(".state h2")?.textContent === "Nothing matches", "no-match empty state is shown");
   button("Clear filters").click();
   await until(() => cards().length === total && $(".search input").value === "");
-  log(cards().length === total && !path().includes("q="), "'Clear filters' resets search, overview and integration filters");
+  log(
+    cards().length === total && !/[?&](q|state|provider)=/.test(path()) && !$$(".state-chip").some((c) => c.getAttribute("aria-pressed") === "true"),
+    "'Clear filters' resets search, state and integration filters",
+  );
   return total;
+}
+
+async function filtersDisclosureChecks() {
+  // Below 720px the host, project, integration and sort selects fold behind one button.
+  await load("/?demo=1", 360);
+  await until(() => cards().length);
+  const toggle = $(".filters-toggle");
+  const panel = toggle && D().getElementById(toggle.getAttribute("aria-controls") || "");
+  const shown = () => !!panel && W().getComputedStyle(panel).display !== "none";
+  log(!!toggle && toggle.offsetParent !== null && toggle.tagName === "BUTTON", "@360px: a 'Filters and sort' button is shown");
+  log(!!panel && panel.classList.contains("filters-panel"), "@360px: the button's aria-controls names the filters panel");
+  log(toggle?.getAttribute("aria-expanded") === "false" && !shown(), "@360px: filters start collapsed (aria-expanded=false, panel hidden)");
+  toggle.click();
+  await until(() => toggle.getAttribute("aria-expanded") === "true" && shown());
+  log(
+    toggle.getAttribute("aria-expanded") === "true" && shown() && filterSelect("Integration")?.offsetParent != null,
+    "@360px: the button expands the panel and shows the selects",
+  );
+  toggle.click();
+  await until(() => toggle.getAttribute("aria-expanded") === "false" && !shown());
+  log(toggle.getAttribute("aria-expanded") === "false" && !shown(), "@360px: pressing it again collapses the panel");
 }
 
 async function navigationChecks(total) {
@@ -174,9 +209,10 @@ async function hostsChecks() {
 async function settingsChecks() {
   await load("/settings?demo=1");
   const save = () => $$("button").find((b) => /Save preferences/.test(b.textContent));
-  await until(() => save() && $$(".switch input").length === 6);
+  // The six alert switches; the system-notification card has switches of its own.
+  const sw = () => $$("form[aria-labelledby='h-notif'] .switch input");
+  await until(() => save() && sw().length === 6);
   log(save()?.disabled === true, "Save is disabled before any change");
-  const sw = () => $$(".switch input");
   log(sw().every((i) => i.getAttribute("role") === "switch" && accName(i).length > 2), "all six switches have role=switch and a name");
   const before = sw()[3].checked;
   sw()[3].click();
@@ -193,8 +229,37 @@ async function settingsChecks() {
   sw()[3].click();
   await until(() => !save().disabled);
   save().click();
-  await until(() => /Saved/.test($(".inline-ok")?.textContent || ""));
+  await until(() => /Saved/.test($("form[aria-labelledby='h-notif'] .inline-ok")?.textContent || ""));
   log(save().disabled && sw()[3].checked === !before, "Save keeps the new value, shows 'Saved' and disables Save");
+
+  // Diagnostics: a plain-text support report. "Show report" is used rather than
+  // "Copy report", so a run never writes to the clipboard.
+  const diag = $("section[aria-labelledby='h-diagnostics']");
+  const diagButton = (text) => [...(diag?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === text);
+  log($("#h-diagnostics")?.textContent === "Diagnostics", "Settings has a Diagnostics section");
+  log(!!diagButton("Copy report") && !diagButton("Copy report").disabled, "Diagnostics offers an enabled 'Copy report' button");
+  diagButton("Show report").click();
+  const report = await until(() => diag.querySelector("textarea")?.value);
+  log(!!report && /demo/i.test(report), "'Show report' shows the report text");
+  const names = ["Refactor auth middleware", "Nightly data import", "Demo laptop", "Demo desktop"];
+  log(!!report && names.every((n) => !report.includes(n)), "the report contains no session titles or host names");
+}
+
+async function setupChecklistChecks() {
+  await load("/setup?demo=1");
+  await until(() => $$(".setup-steps > li").length);
+  log($("h1")?.textContent === "Setup checklist", "deep link to /setup renders the setup checklist");
+  log(
+    /Demo data/.test($(".notice")?.textContent || "") && /Demo data/.test($(".env-pill.demo")?.textContent || ""),
+    "the checklist is labelled as demo data",
+  );
+  const steps = $$(".setup-steps > li");
+  log($(".setup-steps")?.tagName === "OL" && steps.length >= 3, `the steps are an ordered list (${steps.length} steps)`);
+  log(
+    steps.every((li) => li.querySelector(".setup-title")?.textContent.trim() && li.querySelector(".setup-state")?.textContent.trim()),
+    "every step has a title and a text state",
+  );
+  log($$(".setup-steps > li[aria-current]").length <= 1, "at most one step is marked as the current step");
 }
 
 async function pageLoadFailureChecks() {
@@ -236,7 +301,10 @@ async function pageLoadFailureChecks() {
   await load("/");
   await until(() => $("#h-connect"));
   await failChunks("/assets/supabase-entry-");
-  type($$("form input")[1], "sb_publishable_e2e_dummy_key_not_real_0000");
+  // Production builds start with an empty URL. A loopback URL passes validation; the
+  // backend chunk fails, so no client is ever created and nothing is contacted.
+  type($("input[aria-labelledby='url-label']"), "http://127.0.0.1:9");
+  type($("input[aria-labelledby='key-label']"), "sb_publishable_e2e_dummy_key_not_real_0000");
   $$("form button[type=submit]").find((b) => b.textContent.trim() === "Connect").click();
   await until(() => /Couldn't start/.test($("h1")?.textContent || ""));
   log(/Couldn't start/.test($("h1")?.textContent || "") && !!button("Retry"), "a failed backend download shows the app's 'Couldn't start' screen");
@@ -248,7 +316,7 @@ async function pageLoadFailureChecks() {
 }
 
 async function accessibilityAndLayoutChecks(detail) {
-  for (const p of ["/?demo=1", `${detail}?demo=1`, "/hosts?demo=1", "/settings?demo=1"]) {
+  for (const p of ["/?demo=1", `${detail}?demo=1`, "/hosts?demo=1", "/settings?demo=1", "/setup?demo=1"]) {
     for (const width of [360, 390]) {
       await load(p, width);
       await sleep(400);
@@ -280,6 +348,8 @@ async function accessibilityAndLayoutChecks(detail) {
     await failChunks(null);
     step("dashboard");
     const total = await dashboardChecks();
+    step("filters disclosure");
+    await filtersDisclosureChecks();
     step("navigation");
     const detail = await navigationChecks(total);
     step("deep links");
@@ -288,6 +358,8 @@ async function accessibilityAndLayoutChecks(detail) {
     await hostsChecks();
     step("settings");
     await settingsChecks();
+    step("setup checklist");
+    await setupChecklistChecks();
     step("page load failure + retry");
     await pageLoadFailureChecks();
     step("accessibility + layout");
