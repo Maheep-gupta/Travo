@@ -24,11 +24,13 @@ import {
 } from "../theme.js";
 import { prefsEqual } from "../view-model.js";
 
+// Real Claude Code sessions only report working and waiting (and the adapter is off), so these kinds come from demo data.
+const DEMO_ONLY_HINT = "Demo data only for now: Claude Code reports just working and waiting.";
 const LABELS: Record<keyof NotificationPrefs, { title: string; hint: string }> = {
-  on_approval_required: { title: "Needs approval", hint: "A permission prompt is waiting" },
+  on_approval_required: { title: "Needs approval", hint: `A permission prompt is waiting. ${DEMO_ONLY_HINT}` },
   on_waiting_for_input: { title: "Waiting for you", hint: "Claude finished its turn" },
-  on_failed: { title: "Failed", hint: "The session reported an error" },
-  on_completed: { title: "Completed", hint: "The session reported it is done" },
+  on_failed: { title: "Failed", hint: `The session reported an error. ${DEMO_ONLY_HINT}` },
+  on_completed: { title: "Completed", hint: `The session reported it is done. ${DEMO_ONLY_HINT}` },
   on_host_disconnected: { title: "Host disconnected", hint: "A laptop stopped reporting, or can't read its sessions" },
   on_host_reconnected: { title: "Host reconnected", hint: "A laptop is reporting again, or can read its sessions again" },
 };

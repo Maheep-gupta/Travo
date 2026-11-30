@@ -15,6 +15,7 @@ import {
   pageAvailability,
   relativeTime,
   sessionAlerts,
+  sessionDisplayTitle,
   sourceFailureText,
   sourceState,
   timelineCountLabel,
@@ -44,7 +45,8 @@ const CAPABILITY_LABEL: Record<Capability, string> = {
   discover: "Discover sessions",
   get_details: "Session details",
   read_messages: "Read recent messages",
-  subscribe_events: "Live status updates",
+  // The source pushing events, not the page refreshing (that happens every 30 s regardless).
+  subscribe_events: "Pushed status events from the source",
   send_message: "Reply to the session",
   resume: "Resume the session",
   approve_requests: "Approve permission prompts",
@@ -200,7 +202,7 @@ export function SessionPage() {
           <StatusBadge status={session.displayStatus} variant="lg" />
           {session.is_demo && <DemoTag />}
         </div>
-        <h1>{session.title ?? session.external_id}</h1>
+        <h1>{sessionDisplayTitle(session)}</h1>
         <div className="sub">
           {session.project_label && (
             <span>
@@ -376,7 +378,7 @@ export function SessionPage() {
               </div>
               <div>
                 <dt>Last activity</dt>
-                <dd title={formatTime(session.last_activity_at)}>{relativeTime(session.last_activity_at, now)}</dd>
+                <dd title={formatTime(session.last_activity_at)}>{session.last_activity_at ? relativeTime(session.last_activity_at, now) : "unknown"}</dd>
               </div>
               <div>
                 <dt>Started</dt>
@@ -429,6 +431,7 @@ export function SessionPage() {
                     </li>
                   ))}
                 </ul>
+                {unavailable.includes("subscribe_events") && <p className="muted">Tavro still refreshes this session every 30 seconds.</p>}
               </div>
             )}
           </section>

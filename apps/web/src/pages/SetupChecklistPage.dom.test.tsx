@@ -146,6 +146,17 @@ describe("SetupChecklistPage", () => {
     expect(screen.queryByText("Demo")).toBeNull();
   });
 
+  it("never says setup is complete when the connector only sends simulated sessions (P0-5)", async () => {
+    hosts = [laptop()];
+    // What the connector's mock provider sends to a real project: is_demo rows.
+    sessions = [{ ...(await createDemoApi({ tickMs: 0 }).listSessions())[0], host_id: HOST, is_demo: true } as SessionRow];
+    renderChecklist();
+    await waitFor(() => expect(step("First session seen").getAttribute("aria-current")).toBe("step"), { timeout: 5000 });
+    expect(progress()).toBe("5 of 6 steps done.");
+    expect(step("First session seen").textContent).toMatch(/simulated sessions \(its mock provider\).*Real Claude Code support isn't enabled/);
+    expect(step("Session source answering").textContent).toContain("only simulated sessions");
+  });
+
   it("points at the host whose connector stopped reporting", async () => {
     hosts = [laptop({ last_seen_at: ago(10 * 60_000) })];
     renderChecklist();

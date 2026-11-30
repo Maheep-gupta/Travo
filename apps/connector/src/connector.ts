@@ -1,7 +1,7 @@
 import { PROVIDER_ERROR_KINDS, type ProviderErrorKind, type SessionStatus, type SessionUpsert } from "@mc/contracts";
 import { HEARTBEAT_INTERVAL_MS, effectiveCapabilities, diffObservations, transcriptContentDecision, type SessionTransition } from "@mc/domain";
 import { HostAuthError, TranscriptsRefusedError } from "./transports/errors.js";
-import type { EventInput, KnownSession, MessageInput, Provider, ProviderFailureCategory, Transport } from "./types.js";
+import type { EventInput, KnownSession, MessageInput, Provider, ProviderFailureCategory, SessionValues, Transport } from "./types.js";
 
 /**
  * "provider_error": the backend is reachable but the session source failed
@@ -71,6 +71,21 @@ export const AUTH_RETRY_MS = 15 * 60_000;
  * dashboard would show the frozen statuses as current.
  */
 export const SKIPPED_WRITES_LIMIT = 3;
+
+/**
+ * How often a session whose values haven't changed is written anyway. Between
+ * changes the connector sends nothing for it (one UPDATE per session per poll
+ * otherwise). Freshness comes from the host heartbeat, not from session rows,
+ * so this only bounds how old a steady row's updated_at and observed_at get,
+ * and how long a backend that keeps newer observations for a steady session
+ * goes unnoticed (SKIPPED_WRITES_LIMIT counts only writes actually sent).
+ */
+export const SESSION_REFRESH_MS = 5 * 60_000;
+
+/** Same values in every column but observed_at. */
+function sameValues(a: SessionValues, b: SessionValues): boolean {
+  return (Object.keys(b) as (keyof SessionValues)[]).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+}
 
 /** Exponential backoff with full jitter, capped. `failures` >= 1. */
 export function backoffDelay(failures: number, baseMs: number, random: () => number = Math.random): number {
@@ -239,7 +254,7 @@ export class Connector {
       repliesEnabled: false,
     });
 
-    const rows: SessionUpsert[] = observed.map((o) => ({
+    const values: SessionValues[] = observed.map((o) => ({
       provider: provider.id,
       external_id: o.external_id,
       title: o.title,
@@ -253,8 +268,18 @@ export class Connector {
       is_demo: provider.isDemo,
       started_at: o.started_at,
       ended_at: null,
-      observed_at: now.toISOString(),
     }));
+    // Unchanged rows aren't resent until SESSION_REFRESH_MS has passed. A row
+    // the backend skipped wasn't accepted, so it differs and is sent again.
+    // While writes are untrusted every row is resent: only an accepted write
+    // clears the report, so a steady session would otherwise keep it for minutes.
+    const rows: SessionUpsert[] = values
+      .filter((v) => {
+        const k = this.known.get(v.external_id);
+        if (!writesTrusted || !k?.values || k.writtenAt === undefined) return true;
+        return now.getTime() - k.writtenAt >= SESSION_REFRESH_MS || !sameValues(k.values, v);
+      })
+      .map((v) => ({ ...v, observed_at: now.toISOString() }));
     // Sessions that disappeared are marked ended (never "completed").
     // Every write carries this cycle's observation time. The backend skips a row
     // when it already holds a newer observation (e.g. from an overlapping
@@ -262,41 +287,57 @@ export class Connector {
     // event, no messages and no `known` update, and the next cycle retries.
     const endedIds = transitions.filter((t) => t.type === "session_ended").map((t) => t.external_id);
     const ids = await transport.upsertSessions(rows);
-    const skipped = rows.filter((r) => !ids.has(r.external_id)).length;
-    if (skipped === 0) {
-      if (!writesTrusted) this.log("session writes accepted again");
-      this.skippedCycles = 0;
-    } else {
-      if (this.skippedCycles === 0) this.log(`backend kept newer observations for ${skipped} session(s); skipped`);
-      this.noteUntrustedWrites("skipped");
-    }
+    let sent = rows.length;
+    let skipped = rows.filter((r) => !ids.has(r.external_id)).length;
     const endedApplied: string[] = [];
     for (const externalId of endedIds) {
-      if (!this.known.has(externalId)) continue;
+      const known = this.known.get(externalId);
+      if (!known) continue;
+      // Restates the stored identity: a PostgREST upsert sets every column it
+      // sends, so nulls here would erase the title, project and start time.
       const kept = await transport.upsertSessions([
         {
           provider: provider.id,
           external_id: externalId,
-          title: null,
-          project_label: null,
+          title: known.values?.title ?? null,
+          project_label: known.values?.project_label ?? null,
           status: "ended",
           status_reason: "The session is no longer listed by the provider.",
           status_source: "derived",
-          last_activity_at: now.toISOString(),
-          last_event_summary: null,
-          capabilities: [],
+          // Ending is not activity: restate the last known time (null for a live
+          // Claude Code session), so the list doesn't rank it as just active.
+          last_activity_at: known.values?.last_activity_at ?? null,
+          last_event_summary: known.values?.last_event_summary ?? null,
+          capabilities: known.values?.capabilities ?? [],
           is_demo: provider.isDemo,
-          started_at: null,
+          started_at: known.values?.started_at ?? null,
           ended_at: now.toISOString(),
           observed_at: now.toISOString(),
         },
       ]);
+      sent += 1;
       const id = kept.get(externalId);
-      if (!id) continue;
+      if (!id) {
+        skipped += 1;
+        continue;
+      }
       ids.set(externalId, id);
       endedApplied.push(externalId);
     }
+    // Only a cycle whose writes were all accepted proves they land; one that sent nothing proves nothing.
+    if (skipped > 0) {
+      if (this.skippedCycles === 0) this.log(`backend kept newer observations for ${skipped} session(s); skipped`);
+      this.noteUntrustedWrites("skipped");
+    } else if (sent > 0) {
+      if (!writesTrusted) this.log("session writes accepted again");
+      this.skippedCycles = 0;
+    }
 
+    // Known limitation (QA L4): loadKnownSessions skips ended sessions, so one
+    // that ended before this process started and is listed again looks new; its
+    // "discovered" key matches the original event, so the reappearance records
+    // no event (the row itself is updated). Fixing it needs the backend to say
+    // whether the upsert updated an ended row, or loading every ended session.
     const events: EventInput[] = [];
     for (const t of transitions) {
       const sessionId = ids.get(t.external_id);
@@ -335,13 +376,14 @@ export class Connector {
     }
 
     // Commit only after every write succeeded, so a failed cycle is retried in full.
-    for (const o of observed) {
-      const id = ids.get(o.external_id);
-      if (id) this.known.set(o.external_id, { id, status: o.status });
+    for (const v of values) {
+      const id = ids.get(v.external_id);
+      if (id) this.known.set(v.external_id, { id, status: v.status, values: v, writtenAt: now.getTime() });
     }
     for (const externalId of endedApplied) {
       const k = this.known.get(externalId);
-      if (k) this.known.set(externalId, { ...k, status: "ended" });
+      // No writtenAt: if the session is listed again, it is written at once.
+      if (k) this.known.set(externalId, { id: k.id, status: "ended", values: k.values });
     }
     // Rows the backend skipped got no event, so their retry needn't reuse a key.
     this.unconfirmed.clear();

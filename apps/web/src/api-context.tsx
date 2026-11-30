@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { TavroApi } from "@mc/api-client/demo";
 import { createApi, loadBackendChoice, saveBackendChoice, type BackendChoice } from "./platform.js";
 
@@ -95,16 +95,57 @@ export function useApi(): TavroApi {
   return api;
 }
 
-/** Subscribes to server-pushed changes and refreshes the affected queries. */
+/** At most one Realtime-triggered refetch per topic per window (P1-2): a connector burst otherwise refetches every list in every open tab. */
+export const LIVE_REFETCH_WINDOW_MS = 2_000;
+
+/**
+ * Runs `run` at once for an isolated call, then at most once per `windowMs`,
+ * with a trailing run so the last change of a burst is never lost. While
+ * `isBusy` (a refetch in flight) the run waits: invalidating then would cancel
+ * that fetch and start another, and the one in flight may predate the change.
+ */
+export function coalesce(run: () => void, isBusy: () => boolean, windowMs: number): { trigger: () => void; dispose: () => void } {
+  let last = -Infinity;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const fire = (): void => {
+    if (isBusy()) {
+      timer = setTimeout(fire, windowMs / 4);
+      return;
+    }
+    timer = null;
+    last = Date.now();
+    run();
+  };
+  return {
+    trigger: () => {
+      if (timer !== null) return;
+      const wait = last + windowMs - Date.now();
+      if (wait <= 0) fire();
+      else timer = setTimeout(fire, wait);
+    },
+    dispose: () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
+/** Subscribes to server-pushed changes and refreshes the affected queries, coalesced per topic. */
 export function useLiveUpdates(): void {
   const api = useApi();
   const queryClient = useQueryClient();
-  useEffect(
-    () =>
-      api.subscribe((topic) => {
-        if (topic === "hosts") void queryClient.invalidateQueries({ queryKey: ["hosts"] });
-        else void queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      }),
-    [api, queryClient],
-  );
+  useEffect(() => {
+    // `busy`: the refetch worth waiting for. Sessions wait on the list alone (userKey: [scope, kind, userId, "list"]);
+    // a slow detail or messages fetch would otherwise hold the list back, and invalidating restarts it with the change.
+    const refresher = (queryKey: readonly string[], busy: QueryFilters = { queryKey }) =>
+      coalesce(() => void queryClient.invalidateQueries({ queryKey }), () => queryClient.isFetching(busy) > 0, LIVE_REFETCH_WINDOW_MS);
+    const hosts = refresher(["hosts"]);
+    const sessions = refresher(["sessions"], { predicate: (q) => q.queryKey[0] === "sessions" && q.queryKey[3] === "list" });
+    const off = api.subscribe((topic) => (topic === "hosts" ? hosts : sessions).trigger());
+    return () => {
+      off();
+      hosts.dispose();
+      sessions.dispose();
+    };
+  }, [api, queryClient]);
 }

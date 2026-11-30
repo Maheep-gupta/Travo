@@ -67,9 +67,20 @@ export function matchesSearch(session: Pick<FilterableSession, "title" | "projec
 }
 
 /** What the sort orders need: filter fields plus a stable id and the host's display name. */
+/**
+ * A session's display title: its own, else a content-free label from the
+ * tail of its id, as the connector's generated title policy makes
+ * (generatedSessionTitle), so a raw provider id is never shown as a title.
+ */
+export function sessionDisplayTitle(s: { title: string | null; external_id: string }): string {
+  return s.title || `Session ${s.external_id.slice(-8)}`;
+}
+
 export interface SortableSession extends FilterableSession {
   id: string;
   hostName: string;
+  /** When the row last changed; stands in for a missing activity time when sorting. */
+  updated_at: string;
 }
 
 /** Missing or malformed times sort as the oldest. */
@@ -77,7 +88,15 @@ function activityTime(s: { last_activity_at: string | null }): number {
   return Date.parse(s.last_activity_at ?? "") || 0;
 }
 
-const byRecent = (a: SortableSession, b: SortableSession): number => activityTime(b) - activityTime(a);
+/**
+ * Activity time, else the row's last update: a live Claude Code session has
+ * no activity time, and would otherwise sort below every ended session.
+ */
+function recentTime(s: SortableSession): number {
+  return activityTime(s) || Date.parse(s.updated_at) || 0;
+}
+
+const byRecent = (a: SortableSession, b: SortableSession): number => recentTime(b) - recentTime(a);
 
 /** Code-unit order, not locale order, so the final tie-break is identical on every device. */
 function byCodeUnit(a: string, b: string): number {

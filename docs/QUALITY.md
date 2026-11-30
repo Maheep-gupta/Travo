@@ -8,11 +8,17 @@
 | Lint, including the platform-neutrality rules for `@mc/domain` | `npm run lint` | Available |
 | Unit, component and SQL-level tests (vitest "unit" in Node, "dom" in jsdom, "sql" in PGlite) | `npm test` | Available. 1349 tests as of 2026-11-12 (seventh cycle), 79 of them SQL-level, including axe accessibility checks (jsdom; no colour contrast). Component tests use jsdom, not a real browser, so layout, CSS and real notification APIs aren't covered. |
 | Production web build | `npm run build -w @mc/web` | Available |
-| Browser checks (65) | `npm run test:e2e` | **Unavailable.** Endpoint protection kills headless Chrome and Edge. |
+| Browser checks (85 as of 2026-11-30) | `npm run test:e2e` | Available. Endpoint protection no longer kills headless Chrome in the runner's `--dump-dom` mode; Playwright/CDP automation and extra Chrome flags are still blocked by policy (`apps/web/e2e/README.md`). Ran 2026-11-30: 85/85 passed. Headless desktop Chrome, **synthetic** DOM events, demo data only: not device, keyboard or screen-reader verification. |
 | RLS and isolation tests | `npm run test:db` | **Unavailable.** The Docker engine doesn't respond. |
 | SQL-level migration tests (PGlite) — **not a substitute for `test:db`** | `npm run test:sql` | Available, Docker-free (~6 s). Runs the real migrations, unmodified, on PGlite (Postgres 18 in WASM) behind a minimal Supabase shim (`supabase/sql-tests/supabase-shim.sql`, which lists its differences from Supabase). Covers grants, RLS, triggers, RPCs and the v1→v4 upgrade path, with SQL shaped like PostgREST's. Its first run found that the v1 trigger `set_owner_from_host` made every session insert fail with 42703. That's fixed by migration `20261104000001` (D-021), and all pass. **Part of `npm test` and `check` since 2026-11-03.** |
 
 `npm run check` runs the first three. A change to the web app also needs the build to pass.
+
+Under heavy laptop load, `npm run check` as one command can time out or run out of memory. The resource-conscious equivalent, which passed on 2026-11-30, runs the same three checks with fewer test workers:
+
+```bash
+npm run typecheck && npm run lint && npx vitest run --project unit --project dom --project sql --maxWorkers=2
+```
 
 When reporting results, label each check as **automated** (it ran), **synthetic** (unit-level simulation of browser or platform behaviour), **manual** (a person did it) or **unavailable**.
 
@@ -35,6 +41,7 @@ When reporting results, label each check as **automated** (it ran), **synthetic*
 - **Claude Code provider:** every behaviour is tested against synthetic fixtures and Node child processes only. The live checklist is in `INTEGRATIONS.md`.
 - The PGlite SQL tests (`test:sql`) show only what the migrations' SQL enforces. They don't exercise PostgREST, GoTrue (real JWTs, app_metadata handling), Realtime delivery, the `pair-host` Edge Function or Supabase's real role setup, and they run on a different Postgres major version. `test:db` is still required before real data.
 - The host and session lists are polled every 30 s, including in background tabs, so a dropped Realtime channel can't freeze them. That's one extra read per open tab every 30 s against the user's own Supabase project (fine for a handful of sessions; it counts toward Free-plan egress).
+- **Write and Realtime budget (estimate, 2026-11-30):** the connector writes a session row only when it changes or every 5 minutes (`SESSION_REFRESH_MS`), plus a host heartbeat every 30 s (an RPC on `hosts`, which clients don't subscribe to). Each open tab receives one Realtime message per session write and per event insert (`sessions` and `session_events`, INSERT and UPDATE), and refetches at most once per 2 s per topic (`LIVE_REFETCH_WINDOW_MS`) plus the 30 s poll; coalescing limits reads, not delivered messages. For 5 live sessions in 2 tabs: steady refreshes are 5 × 12/h × 720 h × 2 tabs ≈ 86k messages/month; a busy month of 30 changes per session-hour, 8 h × 22 days, adds 5 × 30 × 176 × 2 messages (row + event) × 2 tabs ≈ 106k. About 0.2M a month, roughly 10% of Supabase Free's 2M Realtime messages/month quota as documented by Supabase at the time of writing (not verified here, nor how Supabase counts a message). The 30 s heartbeat is about 86k requests per host a month.
 - Every Supabase request is aborted after 20 s (`REQUEST_TIMEOUT_MS`), because supabase-js has no timeout of its own. A hung request therefore shows the "can't reach the backend" banner within about 20 s plus the 90 s stale window, rather than never.
 - "Updated X ago" is an upper bound when stale: the last good read was no later than the time shown.
 - Pairing confirmation only waits while the Hosts page is open, and it's judged against the current time even when the client is offline.
@@ -99,7 +106,7 @@ There are no copyleft or unknown third-party licences. Dev-only tools are exclud
 | Security | `test:db` passes, `db:lint` is clean, pairing and revocation work end to end | ⛔ not run |
 | Privacy | No transcript or session text in storage, caches, notifications or logs | Reviewed per change |
 | Accessibility | Keyboard paths, focus, labels, live regions, reduced motion, contrast in both themes | Code review only |
-| Responsive | No overflow at 360/390 px; touch targets of at least 44 px | Code review only (e2e blocked) |
+| Responsive | No overflow at 360/390 px; touch targets of at least 44 px | No overflow at 360/390 px: **automated** in headless Chrome (`test:e2e`, 2026-11-30). Touch-target size and real phones: code review only. |
 | Performance | Bundle sizes recorded; route-level splitting; automated budget | **Automated** (`check:dist`, 2026-11-02): entry 228 kB raw / 70.6 kB gzip (budget 86); Supabase chunk 221 / 56.9 kB (budget 70 per chunk); all JS + CSS 745 / 220.9 kB (budget 270). Pages lazy-load. Real-network load time unmeasured. |
 | PWA | Manifest, icons, installability, update behaviour | Manifest fields, PNG, maskable and apple-touch icons, and the links in `index.html` are **automated** (`check:dist`). Installability, maskable rendering and iOS appearance are **unverified** because no browser is available (`DEPLOYMENT.md` step 9, checks 7–8). No service worker (D-011, enforced by `check:dist`), so there's no update or caching risk. |
 | Build hygiene | No inline code (CSP), secrets, local paths, source maps or service worker in `dist` | **Automated** (`check:dist`, 2026-11-02; passes on the current build). Pattern-based, so a secret in an unusual format could slip through. |

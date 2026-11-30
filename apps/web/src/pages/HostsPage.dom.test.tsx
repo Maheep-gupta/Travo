@@ -137,6 +137,32 @@ describe("HostsPage freshness", () => {
   });
 });
 
+describe("HostsPage remote-control policy", () => {
+  // P2-3: "Allowed by organisation" alone read as if Tavro might act on it.
+  it("says Tavro sends nothing even where the organisation allows remote control", async () => {
+    const now = new Date().toISOString();
+    newHost = {
+      id: NEW_HOST,
+      owner_id: DEMO_USER,
+      name: "Policy laptop",
+      platform: "darwin",
+      connector_version: "0.1.0",
+      remote_control_allowed: true,
+      last_seen_at: now,
+      provider_error_since: null,
+      paired_at: now,
+      revoked_at: null,
+      created_at: now,
+    };
+    renderHosts();
+    await screen.findByRole("link", { name: "Policy laptop" }, { timeout: 5000 });
+    const policy = within(hostCard("Policy laptop")).getByText("Remote control").nextElementSibling as HTMLElement;
+    expect(policy.textContent).toBe("Allowed by organisation. Tavro never sends commands or replies.");
+    const demo = within(hostCard("Demo laptop")).getByText("Remote control").nextElementSibling as HTMLElement;
+    expect(demo.textContent).toBe("Disabled by organisation. Tavro never sends commands or replies.");
+  });
+});
+
 describe("HostsPage pairing confirmation", () => {
   it("waits for the connector and says Connected only after the new host heartbeats", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

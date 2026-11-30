@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Connector } from "./connector.js";
-import { REAL_ADAPTER_ENABLED, loadConfig } from "./config.js";
+import { REAL_ADAPTER_ENABLED, loadConfig, resolveDataDir } from "./config.js";
 import { loadCredentials } from "./credentials.js";
 import { pairHost } from "./pairing.js";
 import { readRemoteControlPolicy } from "./policy.js";
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const [command, arg] = process.argv.slice(2);
   const config = loadConfig(process.env);
-  const dataDir = resolve(APP_DIR, config.MC_DATA_DIR);
+  const dataDir = resolveDataDir(APP_DIR, config.MC_DATA_DIR);
 
   if (command === "demo") {
     // Offline demonstration: no network at all. Toggles the transport to show

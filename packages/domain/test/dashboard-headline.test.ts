@@ -3,7 +3,13 @@ import { countByState, countsAsOf, dashboardHeadline, trustedHostCount, type Dis
 import { host, now } from "./fixtures.js";
 
 const counts = (...statuses: DisplayStatus[]) => countByState(statuses.map((displayStatus) => ({ displayStatus })));
-const input = (patch: Partial<HeadlineInput>): HeadlineInput => ({ counts: counts("running"), sync: "current", trustedHosts: 1, ...patch });
+const input = (patch: Partial<HeadlineInput>): HeadlineInput => ({
+  counts: counts("running"),
+  sync: "current",
+  trustedHosts: 1,
+  gaps: { truncated: false, dropped: 0 },
+  ...patch,
+});
 
 describe("dashboardHeadline", () => {
   it("keeps the usual copy while current with a trusted host", () => {
@@ -41,6 +47,45 @@ describe("dashboardHeadline", () => {
     );
     // What does need the user is still said as it is.
     expect(dashboardHeadline(input({ counts: counts("failed", "disconnected") }))).toBe("1 session needs you.");
+  });
+});
+
+describe("dashboardHeadline on an incomplete list (P0-3)", () => {
+  const capped = { truncated: true, dropped: 0 };
+  const unreadable = { truncated: false, dropped: 2 };
+  // "Nothing needs you among the N shown" is honest; "Nothing needs you." on its own is not.
+  const allClaims = /All clear|nothing needs you\.|No sessions yet|no sessions\./i;
+
+  it("never says all clear, nothing needs you or no sessions when sessions were left out", () => {
+    for (const gaps of [capped, unreadable, { truncated: true, dropped: 1 }]) {
+      for (const sync of ["current", "offline", "stale"] as const) {
+        for (const c of [counts("running"), counts(), counts("running", "disconnected")]) {
+          expect(dashboardHeadline(input({ gaps, sync, counts: c }))).not.toMatch(allClaims);
+        }
+      }
+    }
+  });
+
+  it("says nothing needs you only among those shown, and why the rest are missing", () => {
+    expect(dashboardHeadline(input({ gaps: capped, counts: counts("running", "completed") }))).toBe(
+      "Nothing needs you among the 2 shown — older sessions weren't loaded.",
+    );
+    expect(dashboardHeadline(input({ gaps: unreadable }))).toBe("Nothing needs you among the 1 shown — 2 sessions couldn't be read.");
+    expect(dashboardHeadline(input({ gaps: unreadable, counts: counts() }))).toBe("No sessions shown — 2 sessions couldn't be read.");
+    expect(dashboardHeadline(input({ gaps: capped, counts: counts("running", "disconnected") }))).toBe(
+      "Nothing confirmed needs you among the 2 shown — 1 session can't be confirmed.",
+    );
+  });
+
+  it("counts sessions that need the user as a lower bound", () => {
+    expect(dashboardHeadline(input({ gaps: capped, counts: counts("failed") }))).toBe("At least 1 session needs you.");
+    expect(dashboardHeadline(input({ gaps: unreadable, counts: counts("failed", "approval_required") }))).toBe("At least 2 sessions need you.");
+    expect(dashboardHeadline(input({ gaps: capped, sync: "offline", counts: counts("failed") }))).toBe(
+      "Can't confirm right now — last known: at least 1 session needs you.",
+    );
+    expect(dashboardHeadline(input({ gaps: capped, trustedHosts: null, counts: counts("running") }))).toBe(
+      "Statuses can't be confirmed — last reported: nothing needs you among the 1 shown.",
+    );
   });
 });
 

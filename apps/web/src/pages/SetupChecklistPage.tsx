@@ -64,8 +64,8 @@ export function SetupChecklistPage() {
     hosts: { state: views.hosts, data: hosts.data ?? null },
     // The session list is only built once the host list has settled; until then it is still loading.
     sessions: views.data
-      ? { state: views.sessions, count: views.data.length, dropped: views.dropped }
-      : { state: views.sessions === "failed" ? "failed" : "loading", count: null, dropped: 0 },
+      ? { state: views.sessions, count: views.data.length, dropped: views.dropped, demo: views.data.filter((s) => s.is_demo).length, truncated: views.truncated }
+      : { state: views.sessions === "failed" ? "failed" : "loading", count: null, dropped: 0, demo: 0, truncated: false },
     sync,
     notifications,
     now,

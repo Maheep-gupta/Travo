@@ -32,7 +32,7 @@ export function SetupPage() {
       backend: "none",
       signedIn: false,
       hosts: { state: "loading", data: null },
-      sessions: { state: "loading", count: null, dropped: 0 },
+      sessions: { state: "loading", count: null, dropped: 0, demo: 0, truncated: false },
       sync: "current",
       notifications: systemNotificationState(),
       now: new Date(),

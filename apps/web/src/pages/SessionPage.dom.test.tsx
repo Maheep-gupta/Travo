@@ -128,7 +128,25 @@ describe("SessionPage", () => {
     const caps = section("What Tavro can do here");
     expect(within(caps).getByText("Read recent messages")).toBeTruthy();
     expect(within(caps).getByText("Reply to the session")).toBeTruthy();
+    expect(within(caps).getByText("Pushed status events from the source")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Sessions" }).getAttribute("href")).toBe("/");
+  });
+
+  // P2-3: "Not available: Live status updates" read as if the page never refreshes.
+  it("says the page still refreshes when the source doesn't push status events", async () => {
+    const { live } = await demoSessions();
+    const base = demo();
+    backend.api = {
+      ...base,
+      listSessions: async (options) => (await base.listSessions(options)).map((s) => (s.id === live.id ? { ...s, capabilities: ["discover", "get_details"] } : s)),
+    };
+    renderSession(live.id);
+    await heading(live.title ?? live.external_id);
+    const caps = section("What Tavro can do here");
+    const off = within(caps).getByText("Not available").closest(".caps-group") as HTMLElement;
+    expect(within(off).getByText("Pushed status events from the source")).toBeTruthy();
+    expect(within(off).getByText("Tavro still refreshes this session every 30 seconds.")).toBeTruthy();
+    expect(within(caps).queryByText("Live status updates")).toBeNull();
   });
 
   it("explains a disconnected host and hides the last reported reason", async () => {
@@ -231,6 +249,25 @@ describe("SessionPage freshness, alerts and filters (G4, G7)", () => {
     await heading("Nightly data import");
     const fresh = detailHead().querySelector(".fresh") as HTMLElement;
     expect(fresh.textContent).toMatch(/^Updated \d+h ago, Stale: Host offline$/);
+  });
+
+  // M4: a null last activity is unknown, not "never" (relativeTime's word for a missing time).
+  it("says last activity is unknown, not never, when the session has none", async () => {
+    const { live } = await demoSessions();
+    const api = demo();
+    const noActivity = (s: SessionRow): SessionRow => (s.id === live.id ? { ...s, last_activity_at: null } : s);
+    backend.api = {
+      ...api,
+      listSessions: async (o) => (await api.listSessions(o)).map(noActivity),
+      getSession: async (id, o) => {
+        const s = await api.getSession(id, o);
+        return s && noActivity(s);
+      },
+    };
+    renderSession(live.id);
+    await heading(live.title ?? live.external_id);
+    const activity = within(section("Details")).getByText("Last activity").nextElementSibling as HTMLElement;
+    expect(activity.textContent).toBe("unknown");
   });
 
   it("lists this session's alerts newest first and links to all alerts", async () => {

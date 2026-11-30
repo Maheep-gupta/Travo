@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ALERT_LABEL, groupAlerts, relativeTime, unreadCount, type AlertKind, type SourceState, type StoredAlert } from "@mc/domain";
-import { alertHref, useAlerts, useAlertStore } from "../alerts-context.js";
+import { ALERT_LABEL, MAX_STORED_ALERTS, groupAlerts, relativeTime, sessionDisplayTitle, unreadCount, type AlertKind, type SourceState, type StoredAlert } from "@mc/domain";
+import { alertHref, useAlerts, useAlertsLost, useAlertStore } from "../alerts-context.js";
 import { DemoTag, EmptyState, Notice, PageHeader } from "../components.js";
 import { useHosts, useNow, useSessionViews } from "../hooks.js";
 import { IconBell, IconChevron, IconClose } from "../icons.js";
@@ -45,6 +45,7 @@ function rowLinks(list: HTMLUListElement | null): HTMLElement[] {
 
 export function AlertsPage() {
   const alerts = useAlerts();
+  const lost = useAlertsLost();
   const store = useAlertStore();
   const now = useNow(30_000);
   const sessions = useSessionViews();
@@ -100,7 +101,7 @@ export function AlertsPage() {
     });
 
   // Names come from live data; stored alerts hold identifiers only.
-  const sessionName = useMemo(() => new Map((sessions.data ?? []).map((s) => [s.id, s.title ?? s.project_label ?? "Untitled session"])), [sessions.data]);
+  const sessionName = useMemo(() => new Map((sessions.data ?? []).map((s) => [s.id, sessionDisplayTitle(s)])), [sessions.data]);
   const hostName = useMemo(() => new Map((hosts.data ?? []).map((h) => [h.id, h.name])), [hosts.data]);
 
   const unread = unreadCount(alerts);
@@ -151,19 +152,28 @@ export function AlertsPage() {
         <Link to="/settings">Notification settings</Link>
       </Notice>
 
+      {lost > 0 && (
+        <Notice tone="warn" role="status">
+          {`${lost === 1 ? "1 older alert was" : `${lost} older alerts were`} removed to stay within ${MAX_STORED_ALERTS}.`}
+        </Notice>
+      )}
+
       <div className="sr-only" role="status" aria-live="polite">
         {said}
       </div>
 
       {alerts.length === 0 ? (
         <EmptyState title="No alerts" icon={<IconBell />} headingRef={emptyRef}>
-          <p className="muted">When a session needs approval, is waiting for you, fails or finishes, it shows up here.</p>
+          <p className="muted">When a session is waiting for you or a host stops reporting, it shows up here.</p>
+          <p className="muted">
+            Needs approval, Failed and Completed alerts come from demo data today: Claude Code reports only working and waiting, and real Claude Code support isn't enabled yet.
+          </p>
         </EmptyState>
       ) : (
         <section className="section" aria-labelledby="h-alerts">
           <div className="section-head">
             <h2 id="h-alerts" ref={headingRef} tabIndex={-1}>
-              {unread > 0 ? `${unread} unread` : "All read"} <span className="count">· {alerts.length} total</span>
+              {unread > 0 ? `${unread} unread` : "All read"} <span className="count">· {lost > 0 ? `${alerts.length} kept` : `${alerts.length} total`}</span>
             </h2>
             <div className="row">
               <button

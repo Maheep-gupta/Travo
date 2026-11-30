@@ -72,8 +72,12 @@ export interface SetupChecklistInput {
   signedIn: boolean;
   /** The host list: its query state, and its rows when any have loaded. */
   hosts: { state: SourceState; data: readonly SetupHostInput[] | null };
-  /** The session list: rows shown, and rows that arrived but couldn't be read. */
-  sessions: { state: SourceState; count: number | null; dropped: number };
+  /**
+   * The session list: rows shown, rows that arrived but couldn't be read, and
+   * how many of those shown are simulated (is_demo, e.g. the connector's mock provider),
+   * and whether the list was capped, so older sessions weren't loaded.
+   */
+  sessions: { state: SourceState; count: number | null; dropped: number; demo: number; truncated: boolean };
   /** Whether the client is keeping its copy current; present-tense steps need "current". */
   sync: ClientSync;
   notifications: SetupNotifications;
@@ -231,6 +235,20 @@ function sourceProblem(h: SetupHostInput, now: Date): string {
   return `${h.name}'s connector is running, but has had a problem since ${relativeTime(h.provider_error_since, now)}. ${failure.summary}: ${failure.title}.`;
 }
 
+/** A real project whose sessions so far are all simulated: the connector runs its mock provider. */
+function onlySimulated(i: SetupChecklistInput): boolean {
+  const { count, demo } = i.sessions;
+  return i.backend !== "demo" && count !== null && count > 0 && demo >= count;
+}
+
+/** Why the shown sessions may not be all of them (unread or unloaded rows could be real), or null. */
+function sessionGap({ sessions: { dropped, truncated } }: SetupChecklistInput): string | null {
+  const unread = dropped === 1 ? "1 session couldn't be read" : `${dropped} sessions couldn't be read`;
+  if (truncated && dropped > 0) return `older sessions weren't loaded and ${unread}`;
+  if (truncated) return "older sessions weren't loaded";
+  return dropped > 0 ? unread : null;
+}
+
 function sourceStep(i: SetupChecklistInput): Evaluation {
   const demo = i.backend === "demo";
   if (i.hosts.data && !pairedHosts(i.hosts.data).length) return { outcome: "todo", detail: "Needs a paired host first.", demo };
@@ -240,7 +258,11 @@ function sourceStep(i: SetupChecklistInput): Evaluation {
   const [failing] = online;
   if (!failing) return { outcome: "todo", detail: "Needs a connector that is reporting.", demo };
   const healthy = online.filter(hostSourceOk);
-  if (healthy.length) return { outcome: "done", detail: `${listNames(healthy)} can read ${healthy.length === 1 ? "its" : "their"} sessions.`, demo };
+  if (healthy.length) {
+    const gap = sessionGap(i);
+    const simulated = !onlySimulated(i) ? "" : gap ? ` Only simulated sessions are shown, but ${gap}.` : " So far only simulated sessions have arrived.";
+    return { outcome: "done", detail: `${listNames(healthy)} can read ${healthy.length === 1 ? "its" : "their"} sessions.${simulated}`, demo };
+  }
   return {
     outcome: "todo",
     detail: `${sourceProblem(failing, i.now)} Its sessions' status may be out of date until it recovers.`,
@@ -255,6 +277,25 @@ function firstSessionStep(i: SetupChecklistInput): Evaluation {
   const { state, count, dropped } = i.sessions;
   if (state === "loading") return { outcome: "unknown", detail: "Checking for sessions…" };
   if (count === null) return { outcome: "unknown", detail: "Your sessions couldn't be loaded, so this can't be checked.", ...RETRY };
+  // Simulated sessions in a real project are not evidence of a first session (spec 11.3).
+  if (onlySimulated(i)) {
+    const gap = sessionGap(i);
+    if (gap) {
+      return {
+        outcome: "unknown",
+        detail: `Only simulated sessions (labelled DEMO, from your connector's mock provider) are shown, but ${gap}, so Tavro can't tell whether a real session has arrived.`,
+        action: { kind: "sessions" },
+        actionLabel: "View sessions",
+      };
+    }
+    return {
+      outcome: "todo",
+      detail:
+        "Your connector is sending simulated sessions (its mock provider), labelled DEMO. Real Claude Code support isn't enabled in this release, so no real session has been seen yet.",
+      action: { kind: "sessions" },
+      actionLabel: "View sessions",
+    };
+  }
   if (count > 0) {
     return {
       outcome: "done",

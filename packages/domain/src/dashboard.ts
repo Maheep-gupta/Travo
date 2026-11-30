@@ -4,6 +4,7 @@ import type { ConnectionState } from "./connectivity.js";
 import type { RefreshFailure } from "./data-availability.js";
 import type { ClientSync } from "./freshness.js";
 import { hostSourceOk } from "./hosts.js";
+import { hasSessionListGaps, type SessionListGaps } from "./session-list.js";
 import { buildHostView } from "./session-views.js";
 import {
   DEFAULT_SESSION_SORT,
@@ -204,30 +205,52 @@ export interface HeadlineInput {
   sync: ClientSync;
   /** From trustedHostCount. */
   trustedHosts: number | null;
+  /** What the session list left out; with any gap the counts cover only the sessions shown. */
+  gaps: SessionListGaps;
 }
 
-const needYou = (n: number) => (n === 0 ? "nothing needs you" : n === 1 ? "1 session needs you" : `${n} sessions need you`);
+/** On an incomplete list a count of sessions that need the user is only a lower bound, and a zero covers only those shown. */
+function needYou(n: number, partial: boolean, shown: number): string {
+  const who = n === 1 ? "1 session needs you" : `${n} sessions need you`;
+  if (n > 0) return partial ? `at least ${who}` : who;
+  return partial ? `nothing needs you among the ${shown} shown` : "nothing needs you";
+}
+
+/** Why sessions are missing from the list, for the headline. */
+function missingReason({ truncated, dropped }: SessionListGaps): string {
+  const unread = dropped === 1 ? "1 session couldn't be read" : `${dropped} sessions couldn't be read`;
+  if (truncated && dropped > 0) return `older sessions weren't loaded and ${unread}`;
+  return truncated ? "older sessions weren't loaded" : unread;
+}
 
 /**
  * The dashboard headline (spec 3.1: no misleading aggregates). "All clear"
  * only when the counts are current, at least one host is vouching for its
  * sessions, and no session on screen is disconnected, behind a failing source
  * or unknown; otherwise it says what was last known and that it can't be
- * confirmed, never that nothing needs the user.
+ * confirmed, never that nothing needs the user. A list missing sessions (cut
+ * at the limit, or rows unreadable) never yields "All clear" or "No sessions
+ * yet": it speaks only for the sessions shown.
  */
-export function dashboardHeadline({ counts, sync, trustedHosts }: HeadlineInput): string {
+export function dashboardHeadline({ counts, sync, trustedHosts, gaps }: HeadlineInput): string {
   if (!counts) return "Sessions";
-  if (sync !== "current") return counts.total === 0 ? "Can't confirm right now — last known: no sessions." : `Can't confirm right now — last known: ${needYou(counts.attention)}.`;
-  if (counts.total === 0) return "No sessions yet";
-  if (trustedHosts === null) return `Statuses can't be confirmed — last reported: ${needYou(counts.attention)}.`;
+  const partial = hasSessionListGaps(gaps);
+  const need = needYou(counts.attention, partial, counts.total);
+  if (sync !== "current") {
+    if (counts.total === 0) return `Can't confirm right now — last known: ${partial ? "no sessions shown" : "no sessions"}.`;
+    return `Can't confirm right now — last known: ${need}.`;
+  }
+  if (counts.total === 0) return partial ? `No sessions shown — ${missingReason(gaps)}.` : "No sessions yet";
+  if (trustedHosts === null) return `Statuses can't be confirmed — last reported: ${need}.`;
   if (trustedHosts === 0) return "Statuses can't be confirmed — no host is reporting normally.";
   if (counts.attention === 0) {
     // Sessions behind an offline host or failing source can't vouch for themselves, even when another host can.
     const unconfirmed = STATUS_GROUPS.offline.statuses.reduce((n, s) => n + counts.byState[s], 0);
-    if (unconfirmed > 0) return `Nothing confirmed needs you — ${unconfirmed === 1 ? "1 session" : `${unconfirmed} sessions`} can't be confirmed.`;
-    return "All clear. Nothing needs you.";
+    const among = partial ? ` among the ${counts.total} shown` : "";
+    if (unconfirmed > 0) return `Nothing confirmed needs you${among} — ${unconfirmed === 1 ? "1 session" : `${unconfirmed} sessions`} can't be confirmed.`;
+    return partial ? `Nothing needs you${among} — ${missingReason(gaps)}.` : "All clear. Nothing needs you.";
   }
-  return counts.attention === 1 ? "1 session needs you." : `${counts.attention} sessions need you.`;
+  return `${need.charAt(0).toUpperCase()}${need.slice(1)}.`;
 }
 
 /** When the overview's counts are from while they aren't current (epoch ms); null while they are, or if unknown. */

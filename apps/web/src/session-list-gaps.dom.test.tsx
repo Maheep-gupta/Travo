@@ -168,6 +168,23 @@ describe("Dashboard with an incomplete session list", () => {
     expect(screen.queryByText(/couldn't be read/)).toBeNull();
   });
 
+  it("never heads the page with all clear or no sessions when sessions were left out (P0-3)", async () => {
+    // Every session that needs the user is past the cut: the headline may speak only for those shown.
+    backend.api = backendReporting({ truncated: true, dropped: 0 }, { omit: (s) => s.status !== "running" && s.status !== "completed" });
+    renderDashboard();
+    await screen.findByText(CAPPED, {}, T);
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.textContent).toMatch(/^Nothing (confirmed )?needs you among the \d+ shown — /);
+    expect(h1.textContent).not.toMatch(/All clear|No sessions yet/);
+  });
+
+  it("never heads the page with no sessions yet when every row was unreadable (P0-3)", async () => {
+    backend.api = backendReporting({ truncated: false, dropped: 1 }, { omit: () => true });
+    renderDashboard();
+    await screen.findByText(ONE_DROPPED, {}, T);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("No sessions shown — 1 session couldn't be read.");
+  });
+
   it("says nothing until the session list is on screen", async () => {
     backend.api = backendReporting({ truncated: true, dropped: 1 }, { hang: true });
     renderDashboard();

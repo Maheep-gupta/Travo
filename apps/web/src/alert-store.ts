@@ -10,6 +10,8 @@ import { mergeAlerts, parseNotificationBurst, parseStoredAlerts, unreadCount, ty
 
 export class AlertStore {
   private alerts: readonly StoredAlert[];
+  /** Alerts the cap pushed out since the last clear (count only). */
+  private lostCount: number;
   private readonly listeners = new Set<() => void>();
   /** False once storage failed for the shared burst: each tab then keeps its own. */
   private burstShared = true;
@@ -20,7 +22,29 @@ export class AlertStore {
     readonly key: string,
   ) {
     this.alerts = this.read() ?? [];
+    this.lostCount = this.readLost() ?? 0;
   }
+
+  /** Storage key of the lost-alert count (P1-4); cleared with the history. */
+  get lostKey(): string {
+    return alertsLostKey(this.key);
+  }
+
+  /** The stored lost count (malformed reads as 0), or null when storage is unavailable. */
+  private readLost(): number | null {
+    try {
+      const raw = this.storage.getItem(this.lostKey);
+      if (raw === null) return 0;
+      if (typeof raw !== "string") return null;
+      const n = Number(raw);
+      return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+    } catch {
+      return null;
+    }
+  }
+
+  /** How many alerts were removed to stay within the cap since the history was last cleared. */
+  lost = (): number => this.lostCount;
 
   /** The stored list, or null when storage is unavailable (then memory is the source of truth). */
   private read(): StoredAlert[] | null {
@@ -67,7 +91,10 @@ export class AlertStore {
   /** Picks up writes from other tabs. Returns an unsubscribe function. */
   syncAcrossTabs(target: Pick<Window, "addEventListener" | "removeEventListener">): () => void {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === this.key || e.key === null) this.publish(this.read() ?? this.alerts);
+      if (e.key === this.key || e.key === this.lostKey || e.key === null) {
+        this.lostCount = this.readLost() ?? this.lostCount;
+        this.publish(this.read() ?? this.alerts);
+      }
     };
     target.addEventListener("storage", onStorage);
     return () => target.removeEventListener("storage", onStorage);
@@ -80,7 +107,9 @@ export class AlertStore {
   /** Adds alerts, ignoring ones already stored (by any tab). Returns only the newly added ones. */
   add(incoming: readonly TavroAlert[]): StoredAlert[] {
     const base = this.latest();
-    const next = mergeAlerts(base, incoming);
+    const { alerts: next, lost } = mergeAlerts(base, incoming);
+    // Start from the latest stored count too, so tabs never undercount.
+    if (lost) this.setLost((this.readLost() ?? this.lostCount) + lost);
     this.commit(base, next);
     const before = new Set(base.map((a) => a.id));
     return next.filter((a) => !before.has(a.id));
@@ -117,11 +146,24 @@ export class AlertStore {
   /** Removes the alert history and the shared notification burst (Sign out, Clear, another user). */
   clear(): void {
     const base = this.latest();
+    const hadLost = this.lostCount > 0;
+    this.setLost(0);
     this.commit(base, base.length ? [] : base);
+    if (hadLost && !base.length) this.publish(this.alerts);
     try {
       void this.storage.removeItem(this.burstKey);
     } catch {
       // Blocked storage: no burst was persisted.
+    }
+  }
+
+  /** Stores the lost count without notifying; callers publish. Zero removes the key. */
+  private setLost(n: number): void {
+    this.lostCount = n;
+    try {
+      void (n ? this.storage.setItem(this.lostKey, String(n)) : this.storage.removeItem(this.lostKey));
+    } catch {
+      // Quota or blocked storage: the count lives in memory for this visit.
     }
   }
 
@@ -195,6 +237,11 @@ export class AlertStore {
 
 export function alertStorageKey(backend: string, userId: string): string {
   return `tavro.alerts.v1:${backend}:${userId}`;
+}
+
+/** Storage key of how many alerts the cap removed from the list `alertKey` (a count, nothing else). */
+export function alertsLostKey(alertKey: string): string {
+  return `tavro.alertsLost.v1:${alertKey}`;
 }
 
 /** Storage key of the notification burst shared by the tabs of the user whose alert list is `alertKey`. */

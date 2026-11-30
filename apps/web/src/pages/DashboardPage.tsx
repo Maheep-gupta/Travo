@@ -27,6 +27,7 @@ import {
   parseDashboardFilter,
   projectOptions,
   relativeTime,
+  sessionDisplayTitle,
   setupChecklist,
   trustedHostCount,
   unknownStateCounts,
@@ -119,7 +120,12 @@ export function DashboardPage() {
   const connection = useConnection(now);
   const hostClient = { sync: views.sync, fetchedAt: hosts.dataUpdatedAt };
   const onlineHosts = hosts.data ? hosts.data.filter((h) => buildHostView(h, now, hostClient).connectivity === "online").length : null;
-  const title = dashboardHeadline({ counts: data ? counts : null, sync: views.sync, trustedHosts: trustedHostCount(hosts.data ?? null, now, hostClient) });
+  const title = dashboardHeadline({
+    counts: data ? counts : null,
+    sync: views.sync,
+    trustedHosts: trustedHostCount(hosts.data ?? null, now, hostClient),
+    gaps: { truncated: views.truncated, dropped: views.dropped },
+  });
   const asOf = countsAsOf(connection, views.refresh);
   const providersPresent = useMemo(() => [...new Set((data ?? []).map((s) => s.provider))], [data]);
   const projects = useMemo(() => projectOptions(data ?? []), [data]);
@@ -134,7 +140,7 @@ export function DashboardPage() {
           backend: api.kind,
           signedIn: true,
           hosts: { state: views.hosts, data: hosts.data ?? null },
-          sessions: { state: views.sessions, count: data.length, dropped: views.dropped },
+          sessions: { state: views.sessions, count: data.length, dropped: views.dropped, demo: data.filter((s) => s.is_demo).length, truncated: views.truncated },
           sync: views.sync,
           notifications: systemNotificationState(),
           now,
@@ -535,10 +541,10 @@ export function SessionCard({
         )}
         <span className="sc-time" title={s.last_activity_at ? `Last activity ${new Date(s.last_activity_at).toLocaleString()}` : undefined}>
           <span className="sr-only">Last activity </span>
-          {relativeTime(s.last_activity_at, now)}
+          {s.last_activity_at ? relativeTime(s.last_activity_at, now) : "unknown"}
         </span>
       </div>
-      <h3 className="sc-title">{s.title ?? s.external_id}</h3>
+      <h3 className="sc-title">{sessionDisplayTitle(s)}</h3>
       {s.last_event_summary && <p className="sc-summary">{s.last_event_summary}</p>}
       <div className="sc-meta">
         <FreshnessNote freshness={s.freshness} now={now} />

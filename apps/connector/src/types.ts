@@ -49,16 +49,31 @@ export interface MessageInput extends ProviderMessage {
   session_id: string;
 }
 
+/** A session row as the connector writes it, minus the observation time. */
+export type SessionValues = Omit<SessionUpsert, "observed_at">;
+
 export interface KnownSession {
   id: string;
   status: SessionStatus;
+  /**
+   * The values last stored. The "ended" write restates them, because a
+   * PostgREST upsert sets every column it sends. Null if they couldn't be read.
+   */
+  values: SessionValues | null;
+  /** When this process last had them accepted (epoch ms); absent when loaded from the backend. */
+  writtenAt?: number;
 }
 
 /** Where the connector writes. Implementations must be idempotent. */
 export interface Transport {
   readonly backendUrl: string;
   heartbeat(input: HeartbeatInput): Promise<void>;
-  /** Sessions previously reported by this host, keyed by provider external_id. */
+  /**
+   * Sessions previously reported by this host that haven't ended, keyed by
+   * provider external_id. Ended ones are left out so the load stays bounded:
+   * they are never ended again. One that reappears after a restart is written
+   * again, but its "discovered" event already exists, so it gets no new event.
+   */
   loadKnownSessions(provider: ProviderId): Promise<Map<string, KnownSession>>;
   /**
    * Upserts and returns external_id -> session id for the rows the backend

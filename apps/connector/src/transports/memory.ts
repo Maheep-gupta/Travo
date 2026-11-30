@@ -47,11 +47,20 @@ export class MemoryTransport implements Transport {
   async loadKnownSessions(provider: ProviderId): Promise<Map<string, KnownSession>> {
     this.check();
     const out = new Map<string, KnownSession>();
-    for (const s of this.sessions.values()) if (s.provider === provider) out.set(s.external_id, { id: s.id, status: s.status });
+    for (const { id, ...values } of this.sessions.values()) {
+      if (values.provider === provider && values.status !== "ended") out.set(values.external_id, { id, status: values.status, values });
+    }
     return out;
   }
 
-  /** Mirrors the schema v3 triggers: observed_at required, clamped, older writes skipped. */
+  /**
+   * Mirrors the schema v3 triggers (observed_at required, clamped, older writes
+   * skipped) and PostgREST's merge-duplicates upsert: only the columns a row
+   * carries overwrite the stored ones. That holds for a batch whose rows all
+   * carry the same columns. Not mirrored: supabase-js sends a mixed batch with
+   * the union of its keys as `columns` and, by default (defaultToNull), writes
+   * null for a row's missing ones. The connector always sends every column.
+   */
   async upsertSessions(rows: SessionUpsert[]): Promise<Map<string, string>> {
     this.check();
     const limit = this.now().getTime() + OBSERVED_AT_MAX_SKEW_MS;
@@ -66,7 +75,7 @@ export class MemoryTransport implements Transport {
       const stored = this.sessions.get(key);
       if (stored && observed < Date.parse(stored.observed_at)) continue; // skipped, absent from the result
       const id = stored?.id ?? randomUUID();
-      this.sessions.set(key, { ...row, observed_at: new Date(observed).toISOString(), id });
+      this.sessions.set(key, { ...stored, ...row, observed_at: new Date(observed).toISOString(), id });
       ids.set(row.external_id, id);
     }
     return ids;

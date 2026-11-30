@@ -73,7 +73,8 @@ describe("parseClaudeAgentsJson", () => {
         project_label: "alpha",
         status: "running",
         status_reason: "Claude Code reports the session as busy.",
-        last_activity_at: NOW.toISOString(),
+        // Unknown, not "now": a stuck busy session mustn't look active (P2-1).
+        last_activity_at: null,
         last_event_summary: null,
         started_at: null,
       },
@@ -211,6 +212,17 @@ describe("parseClaudeAgentsJson", () => {
       expect(parseClaudeAgentsOutput(stdout, NOW)).toMatchObject({ ok: false, kind: "unidentified_entries", sessions: [] });
     },
   );
+
+  it("uses a busy session's own timestamp when the CLI gives one, and never invents one (P2-1)", () => {
+    const stdout = JSON.stringify([
+      { sessionId: "00000000-0000-4000-8000-00000000001a", status: "busy", lastActivityAt: "2026-10-29T11:30:00Z" },
+      { sessionId: "00000000-0000-4000-8000-00000000001b", status: "busy" },
+    ]);
+    expect(parseClaudeAgentsJson(stdout, NOW).map((s) => [s.status, s.last_activity_at])).toEqual([
+      ["running", "2026-10-29T11:30:00.000Z"],
+      ["running", null],
+    ]);
+  });
 
   it("never reports a timestamp later than now and ignores invalid ones", () => {
     const stdout = JSON.stringify([

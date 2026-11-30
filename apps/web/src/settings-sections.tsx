@@ -6,7 +6,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { LiveUpdatesStatus } from "@mc/api-client/demo";
 import { MAX_SCHEMA_VERSION, MIN_SCHEMA_VERSION } from "@mc/contracts/constants";
-import { MAX_STORED_ALERTS, buildDiagnosticsReport, type DiagnosticsList, type SourceState } from "@mc/domain";
+import { MAX_STORED_ALERTS, PROVIDERS, buildDiagnosticsReport, hostSources, providerAvailability, type DiagnosticsList, type ProviderAvailability, type SourceState } from "@mc/domain";
 import { forgetAlerts, useAlertStore } from "./alerts-context.js";
 import { useApi, useApiContext } from "./api-context.js";
 import { APP_VERSION, BUILD_MODE, installState, type InstallState } from "./app-info.js";
@@ -205,7 +205,7 @@ export function PrivacyCard({ onCleared }: { onCleared: () => void }) {
 
       <h3 className="settings-h3">Stored in this browser</h3>
       <ul className="settings-list">
-        <li>Alert history: up to {MAX_STORED_ALERTS} recent alerts per account, as ids, kinds, times and read state. No names or session text.</li>
+        <li>Alert history: up to {MAX_STORED_ALERTS} recent alerts per account, as ids, kinds, times and read state, plus a count of older alerts removed to stay within that limit. No names or session text.</li>
         <li>
           While Tavro is in the background: how many alerts of each kind it has notified you about and when, so your open tabs make one sound per burst.
           No ids or names. It is removed when you look at Tavro, and ignored after an hour without notifications.
@@ -272,6 +272,15 @@ export function PrivacyCard({ onCleared }: { onCleared: () => void }) {
   );
 }
 
+const AVAILABILITY_TAG: Record<ProviderAvailability, string> = {
+  simulated: "Demo",
+  not_enabled: "Not enabled yet",
+  not_supported: "Not supported",
+};
+
+/** Every provider Tavro knows, from PROVIDERS; the demo simulator is reported under Active source instead. */
+const LISTED_PROVIDERS = Object.values(PROVIDERS).filter((p) => p.id !== "mock");
+
 export function IntegrationsCard() {
   const isDemo = useApi().kind === "demo";
   return (
@@ -279,29 +288,57 @@ export function IntegrationsCard() {
       <div className="card-title">
         <h2 id="h-integrations">Integrations</h2>
       </div>
-      <div className="integration">
-        <div className="integration-head">
-          <h3 className="settings-h3">Claude Code</h3>
-          <span className="tag">Not enabled yet</span>
+      {LISTED_PROVIDERS.map((p) => (
+        <div className="integration" key={p.id}>
+          <div className="integration-head">
+            <h3 className="settings-h3">{p.label}</h3>
+            <span className="tag">{AVAILABILITY_TAG[providerAvailability(p.id)]}</span>
+          </div>
+          <p className="muted">
+            {providerAvailability(p.id) === "not_enabled"
+              ? `The real connection stays off until Tavro's database security tests have run and passed.`
+              : p.limitation}
+          </p>
         </div>
-        <p className="muted">
-          The real Claude Code connection stays off until Tavro's database security tests have run and passed.{" "}
-          {isDemo ? "Until then, sessions come from the demo simulator in this browser." : "Until then, connectors report simulated sessions from their mock provider."}
-        </p>
-      </div>
-      <div className="kv">
-        <span>Active source</span>
-        <span>{isDemo ? "Demo simulator" : "Connector mock provider"}</span>
-      </div>
-      <div className="kv">
-        <span>Capabilities</span>
-        <span>Status and activity, read-only</span>
-      </div>
+      ))}
+      <h3 className="settings-h3">Active source</h3>
+      {isDemo ? (
+        <p className="muted">Sessions come from the demo simulator in this browser.</p>
+      ) : (
+        <HostSourceList />
+      )}
       <div className="kv">
         <span>Replies & approvals</span>
         <span>Off in this release</span>
       </div>
     </section>
+  );
+}
+
+/** What each paired host actually reports, from its sessions (never assumed from the release). */
+function HostSourceList() {
+  const hosts = useHosts();
+  const views = useSessionViews();
+  if (hosts.data === undefined || views.data === undefined) {
+    if (hosts.data === undefined && hosts.isError) return <p className="muted">Couldn't load your hosts, so their sources can't be shown.</p>;
+    if (views.data === undefined && views.sessionsError) return <p className="muted">Couldn't load your sessions, so their sources can't be shown.</p>;
+    return <p className="muted">Checking your hosts…</p>;
+  }
+  const rows = hostSources(hosts.data, views.data);
+  if (rows.length === 0) return <p className="muted">No hosts paired yet. A paired connector's source appears here.</p>;
+  // An unreadable row could be any host's, so a host with none shown can't be said to have none.
+  const none =
+    views.dropped > 0 ? `Unknown: ${views.dropped === 1 ? "1 session" : `${views.dropped} sessions`} couldn't be read` : views.truncated ? "None among the loaded sessions" : "No active sessions";
+  return (
+    <>
+      {rows.map((h) => (
+        <div className="kv" key={h.hostId}>
+          <span>{h.name}</span>
+          <span>{h.sources.length > 0 ? h.sources.join(", ") : none}</span>
+        </div>
+      ))}
+      {views.truncated && <p className="muted">Based on the most recent sessions only; older ones weren't loaded.</p>}
+    </>
   );
 }
 

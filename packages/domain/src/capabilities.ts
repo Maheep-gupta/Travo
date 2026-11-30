@@ -1,4 +1,4 @@
-import type { Capability, ProviderId } from "@mc/contracts";
+import type { Capability, HostRow, ProviderId, SessionRow } from "@mc/contracts";
 
 export interface ProviderDescriptor {
   id: ProviderId;
@@ -52,6 +52,43 @@ export const PROVIDERS: Record<ProviderId, ProviderDescriptor> = {
     continueIn: "Open https://claude.ai in your browser.",
   },
 };
+
+/** Where a provider stands in this release, for Settings > Integrations. */
+export type ProviderAvailability = "simulated" | "not_enabled" | "not_supported";
+
+/**
+ * Mock is the demo simulator; a provider with an adapter is gated off
+ * (REAL_ADAPTER_ENABLED in apps/connector, D-002); the rest have no API.
+ * shortcut: the web can't read the connector's flag, so update this when the real adapter ships.
+ */
+export function providerAvailability(id: ProviderId): ProviderAvailability {
+  if (id === "mock") return "simulated";
+  return PROVIDERS[id].supported.length > 0 ? "not_enabled" : "not_supported";
+}
+
+export interface HostSources {
+  hostId: string;
+  name: string;
+  /** Provider labels of the host's non-ended sessions in the loaded list; demo rows read as Demo data whatever their provider. Empty: none active. */
+  sources: string[];
+}
+
+/**
+ * What each active (unrevoked) host is reporting now, from its non-ended
+ * sessions' provider and demo flag, so Settings never names a source it isn't
+ * using (an ended session's provider is history).
+ */
+export function hostSources(
+  hosts: readonly Pick<HostRow, "id" | "name" | "revoked_at">[],
+  sessions: readonly Pick<SessionRow, "host_id" | "provider" | "is_demo" | "status">[],
+): HostSources[] {
+  return hosts
+    .filter((h) => h.revoked_at === null)
+    .map((h) => {
+      const labels = new Set(sessions.filter((s) => s.host_id === h.id && s.status !== "ended").map((s) => PROVIDERS[s.is_demo ? "mock" : s.provider].label));
+      return { hostId: h.id, name: h.name, sources: [...labels].sort() };
+    });
+}
 
 export interface ControlPolicy {
   /** From the host's Claude policy; null when it could not be read. */

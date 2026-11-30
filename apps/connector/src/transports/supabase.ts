@@ -1,6 +1,7 @@
 import { createClient, isAuthApiError, type SupabaseClient } from "@supabase/supabase-js";
-import { HeartbeatInput, SessionUpsert, type ProviderId } from "@mc/contracts";
+import { HeartbeatInput, SessionStatus, SessionUpsert, type ProviderId } from "@mc/contracts";
 import { isKeyRejection } from "@mc/domain";
+import { z } from "zod";
 import type { EventInput, KnownSession, MessageInput, Transport } from "../types.js";
 import type { HostCredentials } from "../credentials.js";
 import { HostAuthError, TranscriptsRefusedError } from "./errors.js";
@@ -13,6 +14,9 @@ const REJECTED_SIGN_IN: ReadonlySet<number> = new Set([400, 401, 403]);
 // heartbeat passes PostgREST's error code too, so an expired host token
 // (PGRST30x) whose text mentions "API key" isn't mistaken for a bad key. Only matched, never logged.
 const KEY_REJECTED = "the project rejected the publishable key (401)";
+const SessionValues = SessionUpsert.omit({ observed_at: true });
+const KNOWN_COLUMNS = Object.keys(SessionValues.shape).join(", ");
+const KnownRow = z.looseObject({ id: z.string().min(1), external_id: z.string().min(1), status: SessionStatus });
 const SCHEMA_OUTDATED = "this project needs schema v4: apply the pending migrations (PGRST202)";
 
 /**
@@ -95,11 +99,21 @@ export class SupabaseTransport implements Transport {
     await this.ensureSignedIn();
     const { data, error } = await this.client
       .from("sessions")
-      .select("id, external_id, status")
+      .select(`id, ${KNOWN_COLUMNS}`)
       .eq("host_id", this.creds.host_id)
-      .eq("provider", provider);
+      .eq("provider", provider)
+      .neq("status", "ended");
     if (error) throw new Error(`load sessions failed (${error.code})`);
-    return new Map((data ?? []).map((r) => [r.external_id as string, { id: r.id as string, status: r.status }]));
+    const out = new Map<string, KnownSession>();
+    for (const r of (data ?? []) as unknown[]) {
+      const known = KnownRow.safeParse(r);
+      if (!known.success) continue; // unreadable: treated as unknown, so the next write simply rediscovers it
+      const { id, external_id, status } = known.data;
+      // A stored value the contract no longer accepts (e.g. an over-long title) is not restated.
+      const values = SessionValues.safeParse(r);
+      out.set(external_id, { id, status, values: values.success ? values.data : null });
+    }
+    return out;
   }
 
   async upsertSessions(rows: SessionUpsert[]): Promise<Map<string, string>> {

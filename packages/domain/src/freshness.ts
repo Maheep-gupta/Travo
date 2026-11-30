@@ -7,7 +7,8 @@ import { relativeTime } from "./time.js";
  * itself last did something); a quiet session can be perfectly up to date.
  *
  * Derived from existing fields only. The connector heartbeats right after each
- * successful read and upserts every observed session on each poll, so:
+ * successful read, and writes a session when it changes (or at least every
+ * SESSION_REFRESH_MS, 5 min), so the heartbeat is what keeps reads current:
  * - host online, source OK: read at the latest heartbeat (or session write);
  * - source failing: the last good read was no later than provider_error_since;
  * - host offline or revoked: no later than its last heartbeat.
@@ -114,9 +115,9 @@ export function hostFreshness(host: FreshnessHostInput, now: Date): Freshness {
 }
 
 /**
- * Freshness of one session. Its row's updated_at is refreshed on every
- * successful poll that still lists it, so it can be newer than the last
- * heartbeat. A session whose host is missing is always stale.
+ * Freshness of one session. Its row's updated_at moves only when the session
+ * changes or is refreshed (connector SESSION_REFRESH_MS), so the host heartbeat
+ * normally carries the last read. A session whose host is missing is always stale.
  */
 export function sessionFreshness(session: { updated_at: string }, host: FreshnessHostInput | undefined, now: Date): Freshness {
   if (!host) return { lastReadAt: lastRead([session.updated_at], null, now), stale: true, reason: "host_unknown" };

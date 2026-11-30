@@ -45,7 +45,9 @@ Put pure logic in `packages/domain` with unit tests; keep React components thin.
 ```bash
 npm run check                # typecheck + lint + unit tests — must pass before every commit
 npm run build -w @mc/web     # production build — run for any web change
-npm run test:e2e             # blocked (browser killed by endpoint protection)
+npm run test:e2e             # runs: headless Chrome, synthetic DOM events, demo data only (not device/keyboard/screen-reader)
+# under heavy load `check` can time out/OOM; same checks, fewer workers:
+npm run typecheck && npm run lint && npx vitest run --project unit --project dom --project sql --maxWorkers=2
 npm run test:db              # blocked (Docker)
 ```
 

@@ -6,6 +6,60 @@
 
 ---
 
+## Phase 1 result (2026-11-30, after the audit)
+
+The founder accepted this audit and authorized Phase 1: all local fixes needing no external service, payment, policy change or data transfer. The sections below A–H are the **original audit**, kept as the baseline. This section records what changed since, and only what was verified.
+
+**Fixed, each with a regression test shown failing before the fix:**
+- **P0:** P0-3 (false "All clear"), P0-4 (ended sessions keep their identity), P0-5 (mock data can't complete setup).
+- **P1:** P1-2 (session writes only on change or every 5 min, coalesced refetches, a bounded `loadKnownSessions`, live sessions no longer cut from a capped list), P1-4 (alert eviction honesty), P1-5 (Integrations card from data), P1-8 (atomic exclusive credential write, data-folder guard, `**/host.json` ignored).
+- **P2:** P2-1 through P2-8 and P2-10. Details are in GAP_ANALYSIS "Phase 1".
+
+**Found and fixed during Phase 1:**
+- Attention cards lost their keyboard focus ring (CSS specificity). Caught by the corrected e2e focus check.
+- After P2-1, running sessions with no activity time sorted last and would be cut first from a capped list (QA High). The list now orders by `updated_at`.
+- The deployment runbook told operators to use a data folder that the new guard refuses (security M1). Fixed to `.data/smoke`.
+- The credential temp file could follow a planted symlink (security M2). It now uses an exclusive create.
+
+**Security findings now:**
+- **Open:**
+  - F1 (prefs grant): not fixed, it needs your approval.
+  - F2 (plaintext credentials): partly fixed, POSIX permissions and the write path. Windows ACLs and keychain storage are still open.
+  - F4 (tokens in localStorage and a report-only CSP): documented, waits on deployment.
+  - F5 (pair-host): not fixed, needs execution (Docker or a hosted project).
+  - F7, F9, F10, F11, F13: unchanged, Info.
+- **Fixed:** F3 (data folder), F6 (doc accuracy), F8 (documented as SECURITY risk 9).
+- **F12** (personal email in the public repo): your call.
+
+**Verified on 2026-11-30 at the Phase 1 commit:**
+- Typecheck and lint pass.
+- 1423 tests pass, 1 skipped (POSIX permission test on Windows), across 76 files: `--project unit --project dom --project sql --maxWorkers=2`.
+- Build plus `check:dist` pass at 244.7 kB of 270 kB gzip.
+- `npm run test:e2e` passes 140/140: headless desktop Chrome, synthetic events, demo data, 360/390/768/1280 px.
+
+**Still not verified:** everything in section D's "Never run" table. That is `test:db`, the real CLI, pairing end to end, devices, keyboard and screen reader, Lighthouse, `npm audit`, served headers and CI.
+
+**Still open locally:**
+- **P2-9:** rollback rehearsal. It needs a scratch project.
+- **P2-11:** splitting large components. No user value; deferred.
+- **QA L4:** a session that ended before a connector restart and then reappears gets no event. Documented in `connector.ts`.
+- **CLAUDE.md:** its baseline line still says automated browsers are killed. It needs your approval to change, because it is in the protected section.
+
+**Ratings after Phase 1:**
+
+| Area | Before | Now | Why it moved |
+|---|---|---|---|
+| Product | 3 | 3 | No change: the real-data path is still gated. |
+| Implementation | 6 | **7** | Four of the five P0/P1 bugs found by the audit are fixed. F1 waits on approval. |
+| Test confidence | 5 logic / 2 real-world | **6 / 2** | False-pass e2e checks closed, regression tests added. Still nothing on real infrastructure. |
+| Security | 5 | 5 | Credential hygiene improved. Isolation is still unverified on the real stack; F1 is open. |
+| Mobile | 2 | 2 | Touch fixes are unseen on a device. |
+| Production | 1 | 1 | Unchanged. |
+
+**Critical path:** section F decisions 1–5.
+
+---
+
 ## A. Executive summary
 
 **Tavro is a well-built demo, not yet a working product.**

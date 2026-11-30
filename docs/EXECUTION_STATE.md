@@ -2,7 +2,7 @@
 
 Continuity between sessions. Update it at the end of every cycle. Requirements are in `PRODUCT_SPEC.md`, statuses in `GAP_ANALYSIS.md`, and the plan in `ROADMAP.md` (D-016).
 
-**Last updated:** 2026-11-12, end of the seventh cycle.
+**Last updated:** 2026-11-30, end of Phase 1 of the final completion audit.
 
 ## Where things stand
 
@@ -10,9 +10,18 @@ Continuity between sessions. Update it at the end of every cycle. Requirements a
 - **Schema:** v4. Clients and connectors require exactly v4. The migration is `20261112000001_provider_error_kind.sql` (D-026). Apply it **before** upgrading any connector (see `DEPLOYMENT.md`).
 - **Subagent models (user decision, 2026-11-12):** subagents default to Sonnet through the user-level `CLAUDE_CODE_SUBAGENT_MODEL`. Only `security`, `architect-dev` and `qa` are pinned to Opus.
 - **Gates at the last commit:**
-  - `npm run check:release` passes: typecheck, lint, 1349 tests (79 SQL-level in PGlite), build, and 242.7 kB gzip against a 270 kB budget.
-  - **When the laptop is busy** with the user's other projects (Angular dev servers and test runs), leave those processes alone. The per-test ceilings in `vitest.config.ts` absorb the load.
-  - `test:db` and `test:e2e` have never run. The PGlite layer is **not** `test:db` (D-021).
+  - Typecheck, lint, build and `check:dist` pass (244.7 kB of 270 kB gzip). 1423 tests pass, 1 skipped on Windows, with `npx vitest run --project unit --project dom --project sql --maxWorkers=2`.
+  - `npm run test:e2e`: 140/140 (headless Chrome, synthetic events, demo data).
+  - **When the laptop is busy** with the user's other projects, leave them alone. A plain `npm run check` can time out or run out of memory then; use the two-worker command above.
+  - `test:db` has never run (Docker). The PGlite layer is **not** `test:db` (D-021).
+
+## Phase 1 of the final completion audit (2026-11-30)
+
+- **Source of truth:** `docs/FINAL_COMPLETION_AUDIT.md`, accepted by the founder on 2026-11-30, with its "Phase 1 result" section.
+- **Team:** Six engineers worked in parallel with separate file ownership: domain, alerts and copy, connector, web data and tests, the e2e harness plus CSS (designer), and docs. QA and security then reviewed. Two engineers fixed QA's findings, and the main session fixed security's.
+- **Delivered:** P0-3, P0-4, P0-5, P1-2, P1-4, P1-5, P1-8, and P2-1 through P2-8 and P2-10 (see GAP_ANALYSIS "Phase 1").
+- **Waiting on the founder:** the CLAUDE.md security-baseline line still says "Endpoint protection kills automated browsers". The e2e runner now works, but that line is in the "do not change without explicit approval" section, so it was left as is.
+- **Next:** read the audit's section G. Steps 2 onward need the founder's decisions in section F.
 
 ## Seventh cycle (2026-11-12): what was done
 

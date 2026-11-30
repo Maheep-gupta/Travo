@@ -38,7 +38,7 @@ Check each one before step 8, and again after.
 
 This is what the connector sends **today**, read from the committed code (`apps/connector/src/connector.ts`, `apps/connector/src/providers/claude-code.ts`, `packages/domain/src/status.ts` at commit `5c5d35f`, plus the 2026-11-03 review fixes to `status_reason` and `project_label`). It is what IT is asked to clear in step 1.
 
-> **Changing:** another engineer is reworking the Claude Code provider in the working tree. The uncommitted version defaults titles to a content-free generated label and makes the CLI name opt-in. Re-read this section against the code that is actually deployed, and update it, before step 1 and again before enabling the real adapter.
+> **Updated 2026-11-30** against commit `a4d7947`: the provider now defaults titles to a content-free generated label (`generatedSessionTitle`), and the CLI name is an opt-in policy with no config wired to turn it on. Re-read this section against the code that is actually deployed before step 1 and again before enabling the real adapter.
 
 With the **mock provider** (the only one enabled): simulated sessions, all flagged `is_demo`. Nothing about real work is sent.
 
@@ -49,7 +49,7 @@ With the **Claude Code provider** (disabled by `REAL_ADAPTER_ENABLED = false`):
 | `hosts` | `name` | Whatever the owner typed when creating the pairing code in the app. Not read from the machine. |
 | | `platform`, `connector_version` | `process.platform` (e.g. `win32`) and the connector's version (`0.1.0`). |
 | | heartbeat and source-health times, `remote_control_allowed` | Timestamps and two booleans. |
-| `sessions` | `title` | **The CLI's `name` field from `claude agents --json`, verbatim** apart from control characters being replaced and the length capped at 300. Claude Code may derive this name from the session's first prompt, so it can carry prompt text off the laptop. |
+| `sessions` | `title` | **A generated label, `Session <last 8 characters of the session id>`** (`generatedSessionTitle`, the default `generated` title policy). No CLI text. The `cli_name` policy would send the CLI's `name` field (control characters replaced, capped at 300), which Claude Code may derive from the first prompt; it is not reachable in this build, because no config sets the policy. Wiring it needs founder approval (D-025, D-013 risk) and an update here. |
 | | `project_label` | **The raw last segment of the session's working directory** (e.g. `C:\work\acme-payments-api` sends `acme-payments-api`), capped at 200 characters. It is not hashed or aliased. Only roots, drive letters, home directories themselves (`C:\Users\<name>`, `/home/<name>`, `/root`) and a segment equal to the local account name (e.g. `D:\Profiles\<name>`, compared case-insensitively) are suppressed, so the account name isn't sent. A folder named after a customer or an internal codename is sent as is. |
 | | `external_id` | Claude Code's session id. |
 | | `status`, `status_reason` | A mapped status and a fixed sentence. A status the mapping doesn't recognise becomes `unknown` with the fixed text "Unrecognised status from the provider."; the raw value is never sent. |
@@ -259,12 +259,12 @@ This proves isolation and revocation on the **hosted** project, which `test:db` 
 1. **Anonymous access is refused.** Run `curl -s "https://<ref>.supabase.co/rest/v1/sessions?select=id" -H "apikey: <publishable key>"`. Pass when it returns an empty list or a permission error, never rows. Repeat for `hosts` and `session_events`.
 2. **Transcript storage is off** (step 3, D-022). Run `curl -s "https://<ref>.supabase.co/rest/v1/app_meta?select=transcripts_enabled" -H "apikey: <publishable key>"`, or `select transcripts_enabled from public.app_meta;` in the SQL editor. Pass when it returns `false` (`[{"transcripts_enabled":false}]`). If it returns `true`, the seed ran on this project: stop, set it back with `update public.app_meta set transcripts_enabled = false;` in the SQL editor, delete any rows in `public.session_messages`, and find out how (step 3's "never" list) before going on. Repeat this check after every later migration push.
 3. **Sign-ups are off.** The app has no sign-up screen, so use the API: `curl -s -X POST "https://<ref>.supabase.co/auth/v1/signup" -H "apikey: <publishable key>" -H "content-type: application/json" -d '{"email":"smoke@example.invalid","password":"<16 random characters>"}'`. Pass when it is refused. If it succeeds, sign-ups are on: delete that user, fix step 2.4 and repeat.
-4. **Pair a mock host.** In the app, signed in as the owner: Hosts → **Pair a new host**, name it `smoke-test`, and copy the code. On the laptop, use a separate data directory so real credentials aren't touched: in `apps/connector/.env`, set `MC_SUPABASE_URL=https://<ref>.supabase.co`, `MC_SUPABASE_PUBLISHABLE_KEY=<publishable key>`, `MC_PROVIDER=mock` and `MC_DATA_DIR=.data-smoke`. Then run `npm run connector -- pair <CODE>` and `npm run connector -- run`.
+4. **Pair a mock host.** In the app, signed in as the owner: Hosts → **Pair a new host**, name it `smoke-test`, and copy the code. On the laptop, use a separate data directory so real credentials aren't touched: in `apps/connector/.env`, set `MC_SUPABASE_URL=https://<ref>.supabase.co`, `MC_SUPABASE_PUBLISHABLE_KEY=<publishable key>`, `MC_PROVIDER=mock` and `MC_DATA_DIR=.data/smoke` (the connector refuses any other folder inside the repository). Then run `npm run connector -- pair <CODE>` and `npm run connector -- run`.
 5. **The owner sees only that host.** The Hosts page lists exactly one host, `smoke-test`, and the dashboard shows only its sessions, each labelled DEMO.
 6. **Revoke it.** Revoke `smoke-test` in the app. Pass when, within one poll cycle (5 s by default), the running connector's writes **fail** (errors in its log, never a successful cycle), and the host's sessions stop changing in the app. Stop the connector.
-7. **The revoked credential stays dead.** Run `npm run connector -- run` again with the same `.data-smoke`. It must fail, not sync.
+7. **The revoked credential stays dead.** Run `npm run connector -- run` again with the same `.data/smoke`. It must fail, not sync.
 8. **Global sign-out works** (step 2.4). With the app signed in on two browsers, Sign out on one. Pass when the other is signed out within about 15 minutes.
-9. **Clean up.** Delete `apps/connector/.data-smoke/`, restore `apps/connector/.env`, and delete the `host-<id>@hosts.tavro.invalid` user in Dashboard → Authentication → Users (revocation doesn't delete it; SECURITY.md known gap 4).
+9. **Clean up.** Delete `apps/connector/.data/smoke/`, restore `apps/connector/.env`, and delete the `host-<id>@hosts.tavro.invalid` user in Dashboard → Authentication → Users (revocation doesn't delete it; SECURITY.md known gap 4).
 
 If any step fails, stop: don't continue to step 10, and treat the deployment as broken (step 11).
 
@@ -312,7 +312,7 @@ commit;   -- or rollback;
 
 ### Backups
 
-- **Free has no backups.** This is accepted for the first deployment: the data is regenerable. A running connector re-reports every current session within one poll. What's lost is history (ended sessions, past events) and host pairings, which can be redone.
+- **Free has no backups.** This is accepted for the first deployment: the data is regenerable. A connector re-reports every current session on its first cycle after a restart (re-pairing needs one anyway). One left running re-writes an unchanged session only every `SESSION_REFRESH_MS` (5 minutes), so a restored-but-not-restarted setup fills in over up to 5 minutes. What's lost is history (ended sessions, past events) and host pairings, which can be redone.
 - Before a later migration, take a dump from a non-corporate machine (`npx supabase db dump --data-only`, step 3's token rules apply), or accept the loss.
 - Pro adds daily backups. That's a paid decision.
 

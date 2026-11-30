@@ -54,7 +54,7 @@ Read from the process environment, after loading `apps/connector/.env` if it exi
 | `MC_SUPABASE_PUBLISHABLE_KEY` | none | A publishable key, 20 or more characters | Secret and service-role keys are refused. |
 | `MC_PROVIDER` | `mock` | `mock`, `claude-code` | `claude-code` is refused while `REAL_ADAPTER_ENABLED = false` (a code constant, not a variable). |
 | `MC_POLL_MS` | `5000` | Integer, 1000 to 60000 | Poll interval in milliseconds. |
-| `MC_DATA_DIR` | `.data` | Non-empty path, relative to the connector folder | Holds the host credentials (`host.json`). Git-ignored. |
+| `MC_DATA_DIR` | `.data` | Non-empty path, relative to the connector folder | Holds the host credentials (`host.json`). Git-ignored. A folder inside the repository other than `.data` (or one under it) is refused. |
 | `MC_SYNC_TRANSCRIPTS` | `false` | `true`, `false`, `1`, `0` | Transcript excerpts are written only when this is true **and** the backend URL is loopback. |
 
 The connector has no other configuration. The provider's working-tree changes may add options; document them here when they're committed.

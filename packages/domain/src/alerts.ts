@@ -260,14 +260,22 @@ function isNewer(observed: string | null, seen: string | null): boolean {
 
 export const MAX_STORED_ALERTS = 50;
 
+export interface MergedAlerts {
+  alerts: readonly StoredAlert[];
+  /** Alerts the cap pushed out (stored or new), so the list can say it's incomplete. */
+  lost: number;
+}
+
 /**
  * Adds new alerts to the stored list: duplicates (by id) are ignored and the
  * list is capped. Newly detected alerts go first (newest event first among
  * them), so an alert about an older event — e.g. reported after a host
- * outage — is never evicted the moment it arrives. Returns the same array
- * when nothing changed.
+ * outage — is never evicted the moment it arrives. Over the cap, read alerts
+ * go first, then unread stored ones (oldest stored first), and new ones only
+ * when a single batch exceeds the cap (its oldest events). `alerts` is the
+ * same array when nothing changed.
  */
-export function mergeAlerts(existing: readonly StoredAlert[], incoming: readonly TavroAlert[], max = MAX_STORED_ALERTS): readonly StoredAlert[] {
+export function mergeAlerts(existing: readonly StoredAlert[], incoming: readonly TavroAlert[], max = MAX_STORED_ALERTS): MergedAlerts {
   const known = new Set(existing.map((a) => a.id));
   const fresh: StoredAlert[] = [];
   for (const a of incoming) {
@@ -275,9 +283,15 @@ export function mergeAlerts(existing: readonly StoredAlert[], incoming: readonly
     known.add(a.id);
     fresh.push({ ...a, read: false });
   }
-  if (!fresh.length) return existing;
+  if (!fresh.length) return { alerts: existing, lost: 0 };
   fresh.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-  return [...fresh, ...existing].slice(0, max);
+  const all = [...fresh, ...existing];
+  const lost = Math.max(0, all.length - max);
+  if (!lost) return { alerts: all, lost };
+  const older = [...existing].reverse();
+  const evictionOrder = [...older.filter((a) => a.read), ...older.filter((a) => !a.read), ...[...fresh].reverse()];
+  const evicted = new Set(evictionOrder.slice(0, lost));
+  return { alerts: all.filter((a) => !evicted.has(a)), lost };
 }
 
 /** Alerts about one session, newest event first (unparseable times last). */

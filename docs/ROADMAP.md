@@ -3,7 +3,7 @@
 Owned by the product-manager role. Update this file after every unit of work (see `/tavro-ship`).
 Status: ✅ done and verified · 🟡 in progress · ⬜ planned · ⛔ blocked · 🔒 needs user approval.
 
-**Last updated:** 2026-11-12
+**Last updated:** 2026-11-30
 
 ## Product goal
 
@@ -12,6 +12,8 @@ Users can trust Tavro to tell them what their AI coding sessions are doing and w
 ## Next task
 
 The requirements source is `docs/PRODUCT_SPEC.md`. Status for every requirement is in `docs/GAP_ANALYSIS.md`; the gap numbers (G#) below refer to it.
+
+**2026-11-30: the final completion audit (`docs/FINAL_COMPLETION_AUDIT.md`) supersedes the list below.** Phase 1 (local fixes) is done; see the audit's "Phase 1 result". Next: section G, step 2 onward. Those steps need the founder decisions in section F (database test environment, the F1 grant, a real CLI run, hooks, IT clearance, accounts, licence).
 
 **Next cycle.** Every prioritized local gap (G13–G33) is now closed in code. What's left is mostly blocked or needs founder approval (see *Blocked / needs approval*). Local candidates, in priority order:
 1. **A manual browser and phone pass by the user** (GAP "Founder decisions pending" 6). It covers: the filter disclosure, the iOS status bar and notch, control borders in dark mode, `/setup` at 320px, and screen-reader output.

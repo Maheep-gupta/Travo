@@ -87,7 +87,7 @@ describe("groupAlerts", () => {
 
   it("does not drop repeated events: a duplicate id is already rejected by mergeAlerts", () => {
     const a = alert("completed", 0);
-    const stored = mergeAlerts(mergeAlerts([], [a]), [a]);
+    const stored = mergeAlerts(mergeAlerts([], [a]).alerts, [a]).alerts;
     expect(groupAlerts(stored).flatMap((g) => g.alerts)).toHaveLength(1);
   });
 });

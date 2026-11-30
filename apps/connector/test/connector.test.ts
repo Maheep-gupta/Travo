@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OBSERVED_AT_MAX_SKEW_MS, type SessionUpsert } from "@mc/contracts";
 import { describe, expect, it } from "vitest";
-import { Connector, MAX_BACKOFF_MS, ProviderError, SKIPPED_WRITES_LIMIT, backoffDelay, providerFailureCategory } from "../src/connector.js";
+import { Connector, MAX_BACKOFF_MS, ProviderError, SESSION_REFRESH_MS, SKIPPED_WRITES_LIMIT, backoffDelay, providerFailureCategory } from "../src/connector.js";
 import { REAL_ADAPTER_ENABLED, loadConfig } from "../src/config.js";
 import { loadCredentials } from "../src/credentials.js";
 import { pairHost } from "../src/pairing.js";
@@ -191,6 +191,46 @@ describe("Connector", () => {
     expect(transport.events.at(-1)?.type).toBe("session_ended");
   });
 
+  it("keeps an ended session's title, project, start time, capabilities and summary (P0-4)", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [{ ...session("a", "running"), started_at: "2026-10-29T11:00:00.000Z", last_event_summary: "Ran tests" }];
+    await connector.runOnce();
+    const before = transport.sessions.get("mock:a");
+    provider.current = [];
+    advance(1000);
+    await connector.runOnce();
+    const row = transport.sessions.get("mock:a");
+    expect(row?.status).toBe("ended");
+    expect(row?.ended_at).toBe("2026-10-29T12:00:01.000Z");
+    expect(row).toMatchObject({ title: "a", project_label: "p", started_at: "2026-10-29T11:00:00.000Z", last_event_summary: "Ran tests" });
+    expect(row?.capabilities).toEqual(before?.capabilities);
+    expect(row?.capabilities.length).toBeGreaterThan(0);
+  });
+
+  it("keeps an ended session's last activity time instead of stamping the end (QA H1)", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [{ ...session("a", "running"), last_activity_at: "2026-10-29T11:30:00.000Z" }, session("b", "running")];
+    await connector.runOnce();
+    provider.current = [];
+    advance(1000);
+    await connector.runOnce();
+    expect(transport.sessions.get("mock:a")).toMatchObject({ status: "ended", last_activity_at: "2026-10-29T11:30:00.000Z" });
+    // No activity was ever known: ending is not activity either.
+    expect(transport.sessions.get("mock:b")).toMatchObject({ status: "ended", last_activity_at: null });
+  });
+
+  it("keeps an ended session's identity when it ends after a connector restart (P0-4)", async () => {
+    const { provider, transport, connector } = setup();
+    provider.current = [{ ...session("a", "running"), started_at: "2026-10-29T11:00:00.000Z" }];
+    await connector.runOnce();
+    // A fresh process knows the session only from the database.
+    const later = () => new Date("2026-10-29T12:00:05Z");
+    const restarted = new Connector({ provider, transport, platform: "test", version: "t", remoteControlAllowed: false, syncTranscripts: false, pollMs: 1000, now: later });
+    provider.current = [];
+    await restarted.runOnce();
+    expect(transport.sessions.get("mock:a")).toMatchObject({ status: "ended", title: "a", project_label: "p", started_at: "2026-10-29T11:00:00.000Z" });
+  });
+
   it("does not let a delayed older write regress a newer status (schema v3)", async () => {
     // Two overlapping connector processes for one host, e.g. during a restart.
     // The stale one's clock is 10s behind, so its writes carry older observations.
@@ -293,6 +333,89 @@ describe("Connector", () => {
   });
 });
 
+describe("Connector write amplification (P1-2)", () => {
+  /** Counts the session rows each upsert call sends. */
+  function counting(transport: MemoryTransport): string[][] {
+    const sent: string[][] = [];
+    const upsert = transport.upsertSessions.bind(transport);
+    transport.upsertSessions = async (rows) => {
+      sent.push(rows.map((r) => `${r.external_id}:${r.status}`));
+      return upsert(rows);
+    };
+    return sent;
+  }
+
+  it("sends no session write for a steady session, but writes a change at once", async () => {
+    const { provider, transport, connector, advance } = setup();
+    const sent = counting(transport);
+    provider.current = [session("a", "running"), session("b", "running")];
+    await connector.runOnce();
+    for (let i = 0; i < 10; i++) {
+      advance(5000);
+      await connector.runOnce();
+    }
+    expect(sent.flat()).toEqual(["a:running", "b:running"]);
+    provider.current = [session("a", "waiting_for_input"), session("b", "running")];
+    advance(5000);
+    await connector.runOnce();
+    expect(sent.flat()).toEqual(["a:running", "b:running", "a:waiting_for_input"]);
+    // Any meaningful field counts, not just the status.
+    provider.current = [session("a", "waiting_for_input"), { ...session("b", "running"), last_event_summary: "Edited a file" }];
+    advance(5000);
+    await connector.runOnce();
+    expect(sent.flat().at(-1)).toBe("b:running");
+    expect(transport.events).toHaveLength(3); // two discoveries and one change: summaries alone are not transitions
+  });
+
+  it("still refreshes a steady session every SESSION_REFRESH_MS", async () => {
+    const { provider, transport, connector, advance } = setup();
+    const sent = counting(transport);
+    provider.current = [session("a", "running")];
+    await connector.runOnce();
+    advance(SESSION_REFRESH_MS - 1000);
+    await connector.runOnce();
+    expect(sent.flat()).toHaveLength(1);
+    advance(1000);
+    await connector.runOnce();
+    expect(sent.flat()).toHaveLength(2);
+    expect(transport.sessions.get("mock:a")?.observed_at).toBe(new Date(Date.parse("2026-10-29T12:00:00Z") + SESSION_REFRESH_MS).toISOString());
+  });
+
+  it("writes every session again after a restart, then goes quiet", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [session("a", "running")];
+    await connector.runOnce();
+    const sent = counting(transport);
+    const restarted = new Connector({ provider, transport, platform: "test", version: "t", remoteControlAllowed: false, syncTranscripts: false, pollMs: 1000, now: () => new Date("2026-10-29T12:00:10Z") });
+    advance(10_000);
+    await restarted.runOnce();
+    await restarted.runOnce();
+    expect(sent.flat()).toEqual(["a:running"]);
+    expect(transport.events).toHaveLength(1); // the restart is not a transition
+  });
+
+  it("resends a write the backend skipped until it lands", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [session("a", "running")];
+    await connector.runOnce();
+    const sent = counting(transport);
+    const stored = transport.sessions.get("mock:a");
+    if (!stored) throw new Error("missing row");
+    transport.sessions.set("mock:a", { ...stored, observed_at: "2026-10-29T12:00:03.000Z" });
+    provider.current = [session("a", "failed")];
+    advance(1000); // older than the stored observation: skipped
+    await connector.runOnce();
+    advance(1000);
+    await connector.runOnce(); // still older: skipped, and still resent
+    advance(5000);
+    await connector.runOnce(); // lands
+    advance(1000);
+    await connector.runOnce(); // steady again
+    expect(sent.flat()).toEqual(["a:failed", "a:failed", "a:failed"]);
+    expect(transport.sessions.get("mock:a")?.status).toBe("failed");
+  });
+});
+
 describe("Connector with a clock behind the backend's stored observations", () => {
   it("reports the source as not responding while its writes keep being skipped, and recovers", async () => {
     const { provider, transport, connector, logs, advance } = setup();
@@ -302,6 +425,9 @@ describe("Connector with a clock behind the backend's stored observations", () =
     const stored = transport.sessions.get("mock:a");
     if (!stored) throw new Error("missing row");
     transport.sessions.set("mock:a", { ...stored, observed_at: "2026-10-29T13:00:00.000Z" });
+    // A change to write: a steady session sends nothing between refreshes (P1-2),
+    // and a skipped write stays pending, so it is resent every cycle.
+    provider.current = [session("a", "waiting_for_input")];
 
     for (let i = 0; i < SKIPPED_WRITES_LIMIT; i++) {
       advance(1000);
@@ -323,6 +449,55 @@ describe("Connector with a clock behind the backend's stored observations", () =
     await connector.runOnce();
     expect(transport.heartbeats.map((h) => h.provider_ok)).toEqual([true, false, true]);
     expect(logs).toContain("session writes accepted again");
+  });
+
+  it("notices a steady session's skipped refreshes (QA L3)", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [session("a", "running")];
+    await connector.runOnce();
+    const stored = transport.sessions.get("mock:a");
+    if (!stored) throw new Error("missing row");
+    transport.sessions.set("mock:a", { ...stored, observed_at: "2026-10-29T13:00:00.000Z" });
+    advance(SESSION_REFRESH_MS);
+    for (let i = 0; i < SKIPPED_WRITES_LIMIT; i++) {
+      await connector.runOnce(); // the refresh is due, sent, and skipped
+      advance(1000);
+    }
+    await connector.runOnce();
+    expect(transport.heartbeats.at(-1)?.provider_error_kind).toBe("writes_not_applied");
+  });
+
+  it("doesn't count a cycle that sent nothing as writes accepted (QA L2)", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [session("a", "running")];
+    await connector.runOnce();
+    const stored = transport.sessions.get("mock:a");
+    if (!stored) throw new Error("missing row");
+    transport.sessions.set("mock:a", { ...stored, observed_at: "2026-10-29T13:00:00.000Z" });
+    for (const status of ["waiting_for_input", "waiting_for_input", "running", "waiting_for_input"] as const) {
+      provider.current = [session("a", status)];
+      advance(1000);
+      await connector.runOnce(); // skipped, skipped, nothing to send (back to the stored values), skipped
+    }
+    advance(1000);
+    await connector.runOnce();
+    expect(transport.heartbeats.at(-1)?.provider_error_kind).toBe("writes_not_applied");
+  });
+
+  it("counts skipped ended writes (QA L2)", async () => {
+    const { provider, transport, connector, advance } = setup();
+    provider.current = [session("a", "running")];
+    await connector.runOnce();
+    const stored = transport.sessions.get("mock:a");
+    if (!stored) throw new Error("missing row");
+    transport.sessions.set("mock:a", { ...stored, observed_at: "2026-10-29T13:00:00.000Z" });
+    provider.current = [];
+    for (let i = 0; i <= SKIPPED_WRITES_LIMIT; i++) {
+      advance(1000);
+      await connector.runOnce(); // the ended write is skipped and retried
+    }
+    expect(transport.sessions.get("mock:a")?.status).toBe("running");
+    expect(transport.heartbeats.at(-1)?.provider_error_kind).toBe("writes_not_applied");
   });
 
   it("treats writes that keep failing after a good heartbeat the same way", async () => {
@@ -412,6 +587,24 @@ describe("MemoryTransport stale-write guard (mirrors schema v3)", () => {
     expect((await t.upsertSessions([row("failed", "2026-10-29T12:04:00.000Z")])).has("a")).toBe(false);
     expect((await t.upsertSessions([row("failed", "2026-10-29T12:05:00.000Z")])).has("a")).toBe(true);
     expect(t.sessions.get("mock:a")?.status).toBe("failed");
+  });
+
+  it("overwrites only the columns a row carries, like PostgREST merge-duplicates", async () => {
+    const t = new MemoryTransport("memory://local", () => dbNow);
+    await t.upsertSessions([row("running", "2026-10-29T11:59:50.000Z")]);
+    const partial: Partial<SessionUpsert> = row("ended", "2026-10-29T11:59:55.000Z");
+    delete partial.title; // a payload without the column
+    await t.upsertSessions([partial as SessionUpsert]);
+    expect(t.sessions.get("mock:a")).toMatchObject({ status: "ended", title: "a" });
+  });
+
+  it("loads only sessions that haven't ended, with their stored values", async () => {
+    const t = new MemoryTransport("memory://local", () => dbNow);
+    await t.upsertSessions([row("running", "2026-10-29T11:59:50.000Z"), { ...row("ended", "2026-10-29T11:59:50.000Z"), external_id: "b" }]);
+    const known = await t.loadKnownSessions("mock");
+    expect([...known.keys()]).toEqual(["a"]);
+    expect(known.get("a")?.values).toMatchObject({ title: "a", capabilities: ["discover"] });
+    expect(known.get("a")?.writtenAt).toBeUndefined();
   });
 
   it("rejects the whole batch when an observation time is missing", async () => {

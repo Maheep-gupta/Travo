@@ -344,15 +344,17 @@ export function createSupabaseApi(config: ConnectionConfig, storage: KeyValueSto
     async listSessions(options) {
       const auth = await pinnedToken(options);
       const token = sessionList.begin();
-      // One row past the limit, only to learn whether more exist. Most recent
-      // activity first, so the newest are kept: no activity yet sorts last
-      // (Postgres puts NULLs first in DESC), and id breaks ties at the
-      // cut-off, so the same sessions are kept on every poll.
+      // One row past the limit, only to learn whether more exist. Most recently
+      // updated first, so the newest are kept: a listed session's row is
+      // rewritten on every change and at least every 5 minutes, an ended one
+      // stops at its end. Not last_activity_at: a live Claude Code session has
+      // none (null), so it would sort below every ended one and be cut first.
+      // id breaks ties at the cut-off, so the same sessions are kept on every poll.
       const { data, error, status } = await withToken(
         client
           .from("sessions")
           .select("*")
-          .order("last_activity_at", { ascending: false, nullsFirst: false })
+          .order("updated_at", { ascending: false })
           .order("id")
           .limit(SESSION_LIST_LIMIT + 1),
         auth,

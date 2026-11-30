@@ -14,7 +14,7 @@ const ready: SetupChecklistInput = {
   backend: "supabase",
   signedIn: true,
   hosts: { state: "ready", data: [paired("laptop", 1_000)] },
-  sessions: { state: "ready", count: 1, dropped: 0 },
+  sessions: { state: "ready", count: 1, dropped: 0, demo: 0, truncated: false },
   sync: "current",
   notifications: "default",
   now,
@@ -42,7 +42,7 @@ describe("setup checklist", () => {
   });
 
   it("before a backend is chosen, only choosing one is actionable", () => {
-    const c = setupChecklist({ ...ready, backend: "none", signedIn: false, hosts: { state: "loading", data: null }, sessions: { state: "loading", count: null, dropped: 0 } });
+    const c = setupChecklist({ ...ready, backend: "none", signedIn: false, hosts: { state: "loading", data: null }, sessions: { state: "loading", count: null, dropped: 0, demo: 0, truncated: false } });
     expect(c.current).toBe("backend");
     expect(c.steps[0]?.action).toEqual({ kind: "choose_backend" });
     expect(c.steps[1]).toMatchObject({ id: "sign_in", state: "blocked", blockedBy: "backend", action: null });
@@ -58,7 +58,7 @@ describe("setup checklist", () => {
   });
 
   it("walks a new project through pairing, first heartbeat and first session", () => {
-    const empty = { ...ready, hosts: { state: "ready" as const, data: [] }, sessions: { state: "ready" as const, count: 0, dropped: 0 } };
+    const empty = { ...ready, hosts: { state: "ready" as const, data: [] }, sessions: { state: "ready" as const, count: 0, dropped: 0, demo: 0, truncated: false } };
     expect(states(empty)).toMatchObject({ backend: "done", sign_in: "done", pair_host: "current", heartbeat: "blocked", source: "blocked", first_session: "blocked" });
     expect(stepOf(empty, "pair_host").action).toEqual({ kind: "hosts" });
     expect(stepOf(empty, "heartbeat").blockedBy).toBe("pair_host");
@@ -111,12 +111,12 @@ describe("setup checklist", () => {
   });
 
   it("distinguishes loading and load failures from not done", () => {
-    const loading = { ...ready, hosts: { state: "loading" as const, data: null }, sessions: { state: "loading" as const, count: null, dropped: 0 } };
+    const loading = { ...ready, hosts: { state: "loading" as const, data: null }, sessions: { state: "loading" as const, count: null, dropped: 0, demo: 0, truncated: false } };
     expect(states(loading)).toMatchObject({ pair_host: "unknown", heartbeat: "unknown", source: "unknown", first_session: "unknown" });
     expect(setupChecklist(loading).current).toBeNull();
     expect(setupChecklist(loading).complete).toBe(false);
 
-    const failed = { ...ready, hosts: { state: "failed" as const, data: null }, sessions: { state: "failed" as const, count: null, dropped: 0 } };
+    const failed = { ...ready, hosts: { state: "failed" as const, data: null }, sessions: { state: "failed" as const, count: null, dropped: 0, demo: 0, truncated: false } };
     expect(stepOf(failed, "pair_host")).toMatchObject({ state: "unknown", action: { kind: "retry" } });
     expect(stepOf(failed, "first_session")).toMatchObject({ state: "unknown", action: { kind: "retry" } });
   });
@@ -132,9 +132,48 @@ describe("setup checklist", () => {
   });
 
   it("keeps unreadable sessions apart from no sessions", () => {
-    const dropped = { ...ready, sessions: { state: "ready" as const, count: 0, dropped: 2 } };
+    const dropped = { ...ready, sessions: { state: "ready" as const, count: 0, dropped: 2, demo: 0, truncated: false } };
     expect(stepOf(dropped, "first_session")).toMatchObject({ state: "current" });
     expect(stepOf(dropped, "first_session").detail).toMatch(/2 sessions arrived but couldn't be read/);
+  });
+
+  it("never counts simulated sessions as a first session in a real project (P0-5)", () => {
+    // The connector's mock provider sends is_demo sessions to a real backend.
+    const mock = { ...ready, sessions: { state: "ready" as const, count: 3, dropped: 0, demo: 3, truncated: false } };
+    const c = setupChecklist(mock);
+    expect(c.complete).toBe(false);
+    expect(setupSummary(c)).not.toMatch(/complete/);
+    expect(c.current).toBe("first_session");
+    const first = stepOf(mock, "first_session");
+    expect(first.state).toBe("current");
+    expect(first.detail).toMatch(/simulated/);
+    expect(first.detail).toMatch(/mock provider/);
+    expect(first.detail).toMatch(/Claude Code support isn't enabled/);
+    // The source answers, but only with simulated sessions so far: said, not hidden.
+    expect(stepOf(mock, "source")).toMatchObject({ state: "done" });
+    expect(stepOf(mock, "source").detail).toMatch(/only simulated sessions/);
+    // One real session among simulated ones is a first session.
+    const mixed = { ...ready, sessions: { state: "ready" as const, count: 3, dropped: 0, demo: 2, truncated: false } };
+    expect(setupChecklist(mixed).complete).toBe(true);
+    expect(stepOf(mixed, "source").detail).not.toMatch(/simulated/);
+  });
+
+  // L5: unreadable or unloaded rows may be real sessions, so "only simulated" can't be claimed.
+  it("doesn't claim no real session exists while rows were dropped or the list was capped", () => {
+    for (const gaps of [
+      { dropped: 2, truncated: false, says: /2 sessions couldn't be read/ },
+      { dropped: 0, truncated: true, says: /older sessions weren't loaded/ },
+    ]) {
+      const i = { ...ready, sessions: { state: "ready" as const, count: 1, demo: 1, dropped: gaps.dropped, truncated: gaps.truncated } };
+      const first = stepOf(i, "first_session");
+      expect(first.state).toBe("unknown");
+      expect(first.detail).not.toMatch(/no real session has been seen/);
+      expect(first.detail).toMatch(/can't tell/);
+      expect(first.detail).toMatch(gaps.says);
+      expect(setupChecklist(i).complete).toBe(false);
+      expect(stepOf(i, "source").detail).not.toMatch(/So far only simulated sessions have arrived/);
+      expect(stepOf(i, "source").detail).toMatch(gaps.says);
+    }
   });
 
   it("labels demo evidence and says so in the summary", () => {
@@ -144,7 +183,7 @@ describe("setup checklist", () => {
     expect(c.steps.find((s) => s.id === "pair_host")).toMatchObject({ state: "done", demo: true });
     expect(c.steps.find((s) => s.id === "pair_host")?.detail).toMatch(/^Simulated demo host/);
     expect(setupSummary(c)).toMatch(/^Demo setup complete/);
-    expect(setupSummary(setupChecklist({ ...demo, sessions: { state: "ready", count: 0, dropped: 0 } }))).toBe("5 of 6 steps done (demo data).");
+    expect(setupSummary(setupChecklist({ ...demo, sessions: { state: "ready", count: 0, dropped: 0, demo: 0, truncated: false } }))).toBe("5 of 6 steps done (demo data).");
   });
 
   it("treats allowed notifications as done, and blocked, unsupported or undecided as optional", () => {

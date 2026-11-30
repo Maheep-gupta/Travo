@@ -63,15 +63,13 @@ Privacy: the host logs IP addresses, user agents and paths. Paths like `/session
 - session rows: status, a status reason, timestamps, provider, the Claude session id, a title and a project label;
 - session events (status transitions).
 
-The title and project label are **not aliased**. In the committed connector (`apps/connector/src/providers/claude-code.ts`, commit `5c5d35f`):
-- `title` is the CLI's `name` field from `claude agents --json`, with control characters removed and capped at 300 characters. Claude Code may derive it from the first prompt.
-- `project_label` is the raw last segment of the session's working directory, capped at 200 characters. Only roots, drive letters and home directories themselves are suppressed.
-
-**This is changing:** the provider is being reworked in the working tree, with a generated, content-free title by default and the CLI name opt-in. Update this section and the DEPLOYMENT.md table to whatever is actually committed and deployed.
+In the committed connector (`apps/connector/src/providers/claude-code.ts`, checked 2026-11-30 at commit `a4d7947`):
+- `title` is a generated, content-free label, `Session <last 8 characters of the session id>` (the default `generated` title policy). The `cli_name` policy would send the CLI's `name` field, which Claude Code may derive from the first prompt; no config can turn it on in this build.
+- `project_label` is **not aliased**: the raw last segment of the session's working directory, capped at 200 characters. Only roots, drive letters, home directories themselves and a segment equal to the local account name are suppressed.
 
 No transcripts reach Supabase.
 
-**Open risk:** titles may carry prompt text and project labels may carry customer or codenames. Resolve both before enabling the real adapter, for example by syncing only a generated label by default and an alias for the project.
+**Open risk:** project labels may carry customer or codenames. Resolve this before enabling the real adapter, for example with an alias for the project. Offering CLI titles needs founder approval (D-025, D-013 risk), since they may carry prompt text.
 
 **Realtime vs polling:**
 - Use Realtime for invalidation only, and always refetch through RLS.

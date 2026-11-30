@@ -2,7 +2,7 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { ApiError, type AuthUser, type SignOutResult } from "@mc/api-client/demo";
-import { checkSchemaCompat, statusIndicator, unreadCount } from "@mc/domain";
+import { checkSchemaCompat, dashboardOrigin, dashboardReturnPath, statusIndicator, unreadCount } from "@mc/domain";
 import { AlertsProvider, useAlerts } from "./alerts-context.js";
 import "./alerts.css";
 import "./shell.css";
@@ -338,9 +338,14 @@ export function LivePill() {
 
 function Shell() {
   const api = useApi();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   useLiveUpdates();
   const unread = unreadCount(useAlerts());
+  // The Sessions tab returns to the dashboard as last seen (its filters), for
+  // this visit only: kept in memory, and Shell is keyed by user.
+  const [dashboardSearch, setDashboardSearch] = useState("");
+  if (pathname === "/" && search !== dashboardSearch) setDashboardSearch(search);
+  const sessionsHref = dashboardReturnPath(dashboardOrigin(dashboardSearch)) ?? "/";
 
   useEffect(() => {
     document.title = titleWithUnread(unread);
@@ -363,7 +368,7 @@ function Shell() {
     return (
       <Link
         key={n.to}
-        to={n.to}
+        to={n.to === "/" ? sessionsHref : n.to}
         className={active ? "active" : undefined}
         aria-current={active ? "page" : undefined}
         aria-label={badge ? `${n.label}, ${unread} unread` : undefined}

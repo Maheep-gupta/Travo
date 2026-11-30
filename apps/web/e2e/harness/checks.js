@@ -66,17 +66,18 @@ const filterSelect = (label) =>
 const statuses = () => $$(".session-card .status").map((e) => e.textContent.trim());
 const path = () => W().location.pathname + W().location.search;
 const button = (text) => $$("button").find((b) => b.textContent.trim() === text);
-const accName = (el) =>
-  (
-    el.getAttribute("aria-label") ||
-    (el.getAttribute("aria-labelledby") || "")
-      .split(" ")
-      .map((id) => D().getElementById(id)?.textContent || "")
-      .join(" ") ||
-    el.textContent ||
-    el.getAttribute("title") ||
-    ""
-  ).trim();
+// Accessible name: aria-label, aria-labelledby, label[for] / wrapping label, then content, then title.
+// Form fields never take a name from their own text (a select would "read" its options).
+const accName = (el) => {
+  const text = (n) => (n?.textContent || "").trim();
+  const labelled = (el.getAttribute("aria-labelledby") || "").split(" ").map((id) => text(D().getElementById(id))).join(" ").trim();
+  const isField = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+  // A wrapping label also contains the control (a select's options); only its own text names it.
+  const labelText = (l) => { const c = l.cloneNode(true); c.querySelectorAll("select, input, textarea").forEach((x) => x.remove()); return text(c); };
+  const labels = isField ? [...(el.labels ?? [])].map(labelText).join(" ").trim() : "";
+  const own = isField ? (/^(button|submit|reset)$/.test(el.type) ? el.value : "") : text(el);
+  return (el.getAttribute("aria-label")?.trim() || labelled || labels || own || el.getAttribute("title") || "").trim();
+};
 
 // ---- Fault injection: tell the local test server to fail matching chunks ----
 async function failChunks(pattern) {
@@ -316,28 +317,34 @@ async function pageLoadFailureChecks() {
 }
 
 async function accessibilityAndLayoutChecks(detail) {
+  const ringOf = (cs) => [cs.outlineStyle, cs.outlineWidth, cs.outlineColor, cs.boxShadow].join("|");
+  const tag = (e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")}`;
   for (const p of ["/?demo=1", `${detail}?demo=1`, "/hosts?demo=1", "/settings?demo=1", "/setup?demo=1"]) {
-    for (const width of [360, 390]) {
+    for (const width of [360, 390, 768, 1280]) {
+      const at = `${p} @${width}px`;
       await load(p, width);
       await sleep(400);
       const overflow = D().documentElement.scrollWidth - W().innerWidth;
-      log(overflow <= 0, `${p} @${width}px: no horizontal overflow (${overflow}px)`);
+      log(overflow <= 0, `${at}: no horizontal overflow (${overflow}px)`);
+      const focusable = $$("a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])").filter(
+        (e) => (e.offsetParent !== null || e.classList.contains("skip-link")) && !e.disabled,
+      );
+      const unnamed = focusable.filter((e) => !accName(e)).map(tag);
+      log(unnamed.length === 0, `${at}: every control has an accessible name${unnamed.length ? ` (missing: ${unnamed.join(", ")})` : ""}`);
+      // The indicator must be something focus adds: a resting box-shadow (cards) doesn't count.
+      const noRing = focusable
+        .filter((e) => !e.classList.contains("skip-link"))
+        .filter((e) => {
+          e.blur();
+          const rest = ringOf(W().getComputedStyle(e));
+          e.focus();
+          const cs = W().getComputedStyle(e);
+          return !((cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || ringOf(cs) !== rest);
+        })
+        .map(tag);
+      log(noRing.length === 0, `${at}: visible focus indicator on ${focusable.length} focusable elements${noRing.length ? ` (missing: ${noRing.join(", ")})` : ""}`);
+      log($$(".status").every((e) => e.textContent.trim()), `${at}: every status indicator has a text label`);
     }
-    const focusable = $$("a[href], button, input, select, [tabindex]:not([tabindex='-1'])").filter(
-      (e) => (e.offsetParent !== null || e.classList.contains("skip-link")) && !e.disabled,
-    );
-    const unnamed = focusable.filter((e) => !accName(e) && e.type !== "search" && e.tagName !== "SELECT");
-    log(unnamed.length === 0, `${p}: every control has an accessible name`);
-    const noRing = focusable
-      .filter((e) => !e.classList.contains("skip-link"))
-      .filter((e) => {
-        e.focus();
-        const cs = W().getComputedStyle(e);
-        return !((cs.boxShadow && cs.boxShadow !== "none") || (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0));
-      })
-      .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")}`);
-    log(noRing.length === 0, `${p}: visible focus indicator on ${focusable.length} focusable elements${noRing.length ? ` (missing: ${noRing.join(", ")})` : ""}`);
-    log($$(".status").every((e) => e.textContent.trim()), `${p}: every status indicator has a text label`);
   }
   const skip = $(".skip-link");
   log(!!skip && !!D().getElementById(skip.getAttribute("href").slice(1)), "skip link targets #main");

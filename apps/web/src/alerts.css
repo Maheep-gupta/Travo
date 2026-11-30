@@ -21,7 +21,7 @@
 .alert-item.unread { border-color: color-mix(in srgb, var(--c) 34%, var(--line)); box-shadow: inset 3px 0 0 var(--c), var(--shadow-1); }
 .alert-body { display: grid; gap: 4px; min-width: 0; }
 .alert-link { display: grid; gap: 2px; color: inherit; text-decoration: none; min-height: 44px; align-content: center; border-radius: var(--r-sm); }
-.alert-link:hover .alert-name { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) { .alert-link:hover .alert-name { text-decoration: underline; text-underline-offset: 3px; } }
 .alert-kind { font: 600 0.78rem/1.2 var(--font); color: var(--c); }
 .alert-name { font-weight: 600; overflow-wrap: anywhere; }
 .alert-item:not(.unread) .alert-name { font-weight: 500; color: var(--text-2); }
@@ -33,7 +33,7 @@
   display: inline-grid; place-items: center; width: 44px; height: 44px; flex: none;
   border: 0; border-radius: var(--r-md); background: transparent; color: var(--muted); cursor: pointer;
 }
-.icon-btn:hover { background: var(--surface-2); color: var(--text); }
+@media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--surface-2); color: var(--text); } }
 .icon-btn svg { width: 18px; height: 18px; }
 
 @media (max-width: 480px) {
@@ -47,7 +47,7 @@
 .group-toggle .alert-kind { display: inline-flex; align-items: center; gap: 4px; }
 .group-toggle svg { width: 14px; height: 14px; transition: transform 0.15s; }
 .group-toggle svg.open { transform: rotate(180deg); }
-.group-toggle:hover .alert-name { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) { .group-toggle:hover .alert-name { text-decoration: underline; text-underline-offset: 3px; } }
 .alert-group-items { grid-column: 1 / -1; padding-left: var(--sp-3); }
 .alert-group-items .alert-item { background: var(--surface-2); }
 @media (prefers-reduced-motion: reduce) { .group-toggle svg { transition: none; } }

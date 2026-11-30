@@ -308,14 +308,15 @@ const alert = (id: string, at: string): TavroAlert => ({ id, kind: "failed", ses
 
 describe("mergeAlerts", () => {
   it("adds new alerts unread, newest first", () => {
-    const merged = mergeAlerts([], [alert("a", "2026-10-29T12:00:00Z"), alert("b", "2026-10-29T12:01:00Z")]);
+    const { alerts: merged, lost } = mergeAlerts([], [alert("a", "2026-10-29T12:00:00Z"), alert("b", "2026-10-29T12:01:00Z")]);
     expect(merged.map((a) => a.id)).toEqual(["b", "a"]);
     expect(unreadCount(merged)).toBe(2);
+    expect(lost).toBe(0);
   });
 
   it("ignores duplicates, including within one batch, and keeps read state", () => {
     const existing: StoredAlert[] = [{ ...alert("a", "2026-10-29T12:00:00Z"), read: true }];
-    const merged = mergeAlerts(existing, [alert("a", "2026-10-29T12:00:00Z"), alert("b", "2026-10-29T12:01:00Z"), alert("b", "2026-10-29T12:01:00Z")]);
+    const { alerts: merged } = mergeAlerts(existing, [alert("a", "2026-10-29T12:00:00Z"), alert("b", "2026-10-29T12:01:00Z"), alert("b", "2026-10-29T12:01:00Z")]);
     expect(merged.map((a) => [a.id, a.read])).toEqual([
       ["b", false],
       ["a", true],
@@ -324,22 +325,46 @@ describe("mergeAlerts", () => {
 
   it("returns the same array when nothing is new", () => {
     const existing: StoredAlert[] = [{ ...alert("a", "2026-10-29T12:00:00Z"), read: false }];
-    expect(mergeAlerts(existing, [alert("a", "2026-10-29T12:00:00Z")])).toBe(existing);
+    const merged = mergeAlerts(existing, [alert("a", "2026-10-29T12:00:00Z")]);
+    expect(merged.alerts).toBe(existing);
+    expect(merged.lost).toBe(0);
   });
 
-  it("keeps a newly detected alert about an older event when the list is full", () => {
+  it("keeps a newly detected alert about an older event when the list is full, counting the evicted one", () => {
     const full: StoredAlert[] = Array.from({ length: MAX_STORED_ALERTS }, (_, i) => ({ ...alert(`old${i}`, new Date(Date.UTC(2026, 9, 29, 12, i)).toISOString()), read: true }));
-    const merged = mergeAlerts(full, [alert("late", "2026-10-29T09:00:00Z")]);
+    const { alerts: merged, lost } = mergeAlerts(full, [alert("late", "2026-10-29T09:00:00Z")]);
     expect(merged[0]?.id).toBe("late");
     expect(merged).toHaveLength(MAX_STORED_ALERTS);
+    expect(lost).toBe(1);
   });
 
-  it("caps the list, dropping the oldest", () => {
+  // P1-4: an oversized batch used to lose its oldest new alerts with no trace.
+  it("keeps the newest new alerts of an oversized batch up to the cap and counts the rest as lost", () => {
     const incoming = Array.from({ length: MAX_STORED_ALERTS + 5 }, (_, i) => alert(`x${i}`, new Date(Date.UTC(2026, 9, 29, 0, i)).toISOString()));
-    const merged = mergeAlerts([], incoming);
+    const { alerts: merged, lost } = mergeAlerts([], incoming);
     expect(merged).toHaveLength(MAX_STORED_ALERTS);
     expect(merged[0]?.id).toBe(`x${MAX_STORED_ALERTS + 4}`);
-    expect(merged.some((a) => a.id === "x0")).toBe(false);
+    expect(merged.some((a) => a.id === "x4")).toBe(false);
+    expect(merged.some((a) => a.id === "x5")).toBe(true);
+    expect(lost).toBe(5);
+  });
+
+  it("evicts read alerts before unread ones, oldest stored first, keeping the survivors' order", () => {
+    // Stored newest first; odd positions are read.
+    const full: StoredAlert[] = Array.from({ length: MAX_STORED_ALERTS }, (_, i) => ({ ...alert(`s${i}`, new Date(Date.UTC(2026, 9, 29, 12, 59 - i)).toISOString()), read: i % 2 === 1 }));
+    const { alerts: merged, lost } = mergeAlerts(full, [alert("n1", "2026-10-29T14:00:00Z"), alert("n2", "2026-10-29T14:01:00Z")]);
+    expect(lost).toBe(2);
+    expect(merged).toHaveLength(MAX_STORED_ALERTS);
+    const evicted = new Set([`s${MAX_STORED_ALERTS - 1}`, `s${MAX_STORED_ALERTS - 3}`]);
+    expect(merged.map((a) => a.id)).toEqual(["n2", "n1", ...full.filter((a) => !evicted.has(a.id)).map((a) => a.id)]);
+    expect(unreadCount(merged)).toBe(MAX_STORED_ALERTS / 2 + 2);
+  });
+
+  it("evicts unread stored alerts only once no read ones are left, never a new one that fits", () => {
+    const full: StoredAlert[] = Array.from({ length: MAX_STORED_ALERTS }, (_, i) => ({ ...alert(`s${i}`, new Date(Date.UTC(2026, 9, 29, 12, 59 - i)).toISOString()), read: i === 0 }));
+    const { alerts: merged, lost } = mergeAlerts(full, [alert("n1", "2026-10-29T14:00:00Z"), alert("n2", "2026-10-29T14:01:00Z")]);
+    expect(lost).toBe(2);
+    expect(merged.map((a) => a.id)).toEqual(["n2", "n1", ...full.slice(1, MAX_STORED_ALERTS - 1).map((a) => a.id)]);
   });
 });
 

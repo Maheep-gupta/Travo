@@ -52,7 +52,7 @@ npm run typecheck   # all workspaces + DB tests
 npm run lint
 npm test            # unit tests (no Docker)
 npm run build -w @mc/web
-npm run test:e2e    # build + 65 browser checks in local headless Chrome (see apps/web/e2e/README.md)
+npm run test:e2e    # build + browser checks (85 as of 2026-11-30) in local headless Chrome; synthetic events, demo data (see apps/web/e2e/README.md)
 npm run test:db     # RLS/isolation tests; requires `npm run db:start`
 ```
 

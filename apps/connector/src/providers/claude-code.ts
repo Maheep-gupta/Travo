@@ -153,8 +153,9 @@ export function generatedSessionTitle(sessionId: string): string {
 
 function toProviderSession(entry: AgentEntry, now: Date, titlePolicy: ClaudeTitlePolicy, username: string | null): ProviderSession {
   const mapped = mapClaudeAgentsStatus(entry.status);
-  const lastActivity =
-    mapped.status === "running" ? now.toISOString() : (parseTimestamp(entry.lastActivityAt ?? entry.updatedAt, now) ?? null);
+  // Only a time the CLI reports, never "now": a busy session stuck for an hour
+  // must not look active (P2-1). Unknown stays null.
+  const lastActivity = parseTimestamp(entry.lastActivityAt ?? entry.updatedAt, now) ?? null;
   return {
     external_id: entry.sessionId,
     title: titlePolicy === "cli_name" ? cleanText(entry.name, MAX_TITLE) : generatedSessionTitle(entry.sessionId),

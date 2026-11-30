@@ -30,6 +30,7 @@ const SESSION = {
 function backend(replies: Partial<Record<Route, Reply[]>>) {
   const calls: Route[] = [];
   const bodies: { route: Route; body: unknown }[] = [];
+  const urls: string[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const route: Route | null = url.includes("/auth/v1/token")
@@ -46,13 +47,14 @@ function backend(replies: Partial<Record<Route, Reply[]>>) {
     // Answered with an HTTP error, not a throw: postgrest-js retries network errors on reads.
     if (!route) return json(404, { code: "PGRST000", message: "unexpected request in test" });
     calls.push(route);
+    urls.push(url);
     bodies.push({ route, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body });
     const queue = replies[route] ?? (route === "sessions" ? [json(200, [])] : []);
     const reply = (queue.length > 1 ? queue.shift() : queue[0]) ?? json(500, {});
     if (reply === "network") throw new TypeError("fetch failed");
     return reply.clone();
   }) as typeof fetch;
-  return { calls, bodies, transport: new SupabaseTransport(URL_BASE, "sb_publishable_test", CREDS, fetchImpl) };
+  return { calls, bodies, urls, transport: new SupabaseTransport(URL_BASE, "sb_publishable_test", CREDS, fetchImpl) };
 }
 
 const rejected = () => json(400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
@@ -186,6 +188,42 @@ describe("SupabaseTransport transcript refusal", () => {
     const { transport, calls } = backend({ ...signedIn, messages: [json(409, { code: "23503", message: "fk", details: null, hint: null })] });
     expect((await failure(transport.insertMessages([MESSAGE]))).message).toBe("insert messages failed (23503)");
     expect(calls).not.toContain("app_meta");
+  });
+});
+
+describe("SupabaseTransport known sessions", () => {
+  const signedIn = { token: [json(200, SESSION)] };
+  const stored = {
+    id: "33333333-3333-4333-8333-333333333333",
+    provider: "claude-code",
+    external_id: "s1",
+    title: "Refactor",
+    project_label: "alpha",
+    status: "running",
+    status_reason: "busy",
+    status_source: "cli_agents_list",
+    last_activity_at: null,
+    last_event_summary: null,
+    capabilities: ["discover"],
+    is_demo: false,
+    started_at: "2026-10-29T11:00:00.123456+00:00",
+    ended_at: null,
+  };
+
+  it("loads only this host's sessions that haven't ended, with the values the ended write restates", async () => {
+    const { transport, urls } = backend({ ...signedIn, sessions: [json(200, [stored])] });
+    const known = await transport.loadKnownSessions("claude-code");
+    const query = new URL(urls.find((u) => u.includes("/rest/v1/sessions")) ?? "").searchParams;
+    expect(query.get("status")).toBe("neq.ended");
+    expect(query.get("host_id")).toBe(`eq.${CREDS.host_id}`);
+    expect(query.get("provider")).toBe("eq.claude-code");
+    expect(query.get("select")).toContain("title");
+    expect(known.get("s1")).toMatchObject({ id: stored.id, status: "running", values: { title: "Refactor", project_label: "alpha", started_at: stored.started_at } });
+  });
+
+  it("keeps a row whose stored values the contract rejects, without values to restate", async () => {
+    const { transport } = backend({ ...signedIn, sessions: [json(200, [{ ...stored, title: "x".repeat(301) }])] });
+    expect((await transport.loadKnownSessions("claude-code")).get("s1")).toEqual({ id: stored.id, status: "running", values: null });
   });
 });
 

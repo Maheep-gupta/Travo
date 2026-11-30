@@ -13,7 +13,7 @@ import { DashboardPage } from "./DashboardPage.js";
 import { SessionPage } from "./SessionPage.js";
 
 /** Set by a test to make the host list fail, as a down hosts service would. */
-const fail = vi.hoisted(() => ({ hosts: false, live: false, noHosts: false }));
+const fail = vi.hoisted(() => ({ hosts: false, live: false, noHosts: false, mock: false, noActivity: false }));
 
 vi.mock("../platform.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../platform.js")>();
@@ -25,8 +25,14 @@ vi.mock("../platform.js", async (importOriginal) => {
       const api = createDemoApi({ tickMs: 0, sourceOutageMs: 0 });
       return Promise.resolve({
         ...api,
-        // "live" presents the same data as a connected project, for the setup nudge (shown only outside demo mode).
+        // "live" presents the same data as a connected project, for the setup nudge (shown only outside demo mode):
+        // real sessions, unless "mock" keeps them flagged is_demo, as the connector's mock provider sends them.
         kind: fail.live ? ("supabase" as const) : api.kind,
+        listSessions: async () =>
+          (await api.listSessions())
+            .map((s) => (fail.live && !fail.mock ? { ...s, is_demo: false } : s))
+            // "noActivity": one session has never reported activity.
+            .map((s) => (fail.noActivity && s.title === "Draft release notes" ? { ...s, last_activity_at: null } : s)),
         listHosts: () => (fail.hosts ? Promise.reject(new ApiError("The hosts service is down.", "unavailable")) : fail.noHosts ? Promise.resolve([]) : api.listHosts()),
       });
     },
@@ -42,6 +48,8 @@ afterEach(() => {
   fail.hosts = false;
   fail.live = false;
   fail.noHosts = false;
+  fail.mock = false;
+  fail.noActivity = false;
 });
 
 function ApiReady({ children }: { children: ReactNode }) {
@@ -135,6 +143,14 @@ describe("DashboardPage", () => {
       // The host list has settled once its filter lists the hosts; only then can the checklist be judged.
       await waitFor(() => expect(within(screen.getByRole("combobox", { name: "Host" })).getAllByRole("option").length).toBeGreaterThan(1));
       expect(screen.queryByText(/setup steps done/)).toBeNull();
+    });
+
+    it("stays while a real project only has simulated sessions from the mock provider (P0-5)", async () => {
+      fail.live = true;
+      fail.mock = true;
+      await renderDashboard();
+      await waitFor(() => expect(nudge()).not.toBeNull());
+      expect(nudge()?.closest(".notice")?.textContent).toBe("5 of 6 setup steps done. Continue setup");
     });
 
     it("is hidden in demo mode, even though setup is incomplete", async () => {
@@ -243,6 +259,15 @@ describe("DashboardPage freshness (G4)", () => {
     const fresh = offline.querySelector(".fresh") as HTMLElement;
     expect(fresh.textContent).toMatch(/^Updated \d+h ago, Stale$/);
     expect(within(offline).getByText("Stale")).toBeTruthy();
+  });
+
+  // M4: a null last activity is unknown, not "never" (relativeTime's word for a missing time).
+  it("says last activity is unknown, not never, when a session has none", async () => {
+    fail.noActivity = true;
+    await renderDashboard();
+    const time = card("Draft release notes").querySelector(".sc-time") as HTMLElement;
+    expect(time.textContent).toBe("Last activity unknown");
+    expect(time.getAttribute("title")).toBeNull();
   });
 });
 

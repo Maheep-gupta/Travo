@@ -140,11 +140,13 @@ export function HostsPage() {
                     <div>
                       <dt>Remote control</dt>
                       <dd>
-                        {h.remote_control_allowed === null
-                          ? "Policy unknown (treated as off)"
-                          : h.remote_control_allowed
-                            ? "Allowed by organisation"
-                            : "Disabled by organisation"}
+                        {`${
+                          h.remote_control_allowed === null
+                            ? "Policy unknown (treated as off)"
+                            : h.remote_control_allowed
+                              ? "Allowed by organisation"
+                              : "Disabled by organisation"
+                        }. Tavro never sends commands or replies.`}
                       </dd>
                     </div>
                   </dl>

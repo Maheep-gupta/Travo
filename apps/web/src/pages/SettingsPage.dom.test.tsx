@@ -115,6 +115,16 @@ describe("Settings: alert preferences", () => {
     expect(within(alertsCard()).queryByRole("button", { name: "Discard changes" })).toBeNull();
   });
 
+  // P2-3: these kinds only come from demo data today; the hints must not promise them for real sessions.
+  it("says which alert kinds only come from demo data today, keeping every toggle", async () => {
+    await renderSettings();
+    await prefsLoaded();
+    const hint = (name: string) => document.getElementById(toggle(name).getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    for (const name of ["Needs approval", "Failed", "Completed"]) expect(hint(name)).toMatch(/Demo data only for now: Claude Code reports just working and waiting\.$/);
+    expect(hint("Waiting for you")).not.toMatch(/Demo data only/);
+    expect(within(alertsCard()).getAllByRole("switch")).toHaveLength(6);
+  });
+
   it("saves to the backend, confirms, and the saved values survive a reload", async () => {
     const { unmount } = await renderSettings();
     await prefsLoaded();
@@ -432,7 +442,7 @@ describe("Settings: privacy and data", () => {
     const text = section("Privacy & data").textContent ?? "";
     expect(text).toContain("no servers of its own and no analytics");
     expect(text).toContain("generated in this tab's memory");
-    expect(text).toContain("ids, kinds, times and read state. No names or session text.");
+    expect(text).toContain("ids, kinds, times and read state, plus a count of older alerts removed to stay within that limit. No names or session text.");
     expect(text).toContain("Transcript text is never sent to a remote project");
     expect(text).toContain("without session or host names and without any transcript text");
   });

@@ -73,7 +73,7 @@
 
 **Abuse:** the pending-pairing cap is the only rate limit implemented. Supabase Auth applies its own login rate limits (`[auth.rate_limit]` in `config.toml`).
 
-**Demo data:** every simulated session, event and message is flagged `is_demo` and labelled DEMO in the UI.
+**Demo data:** every simulated session and event is flagged `is_demo` and labelled DEMO in the UI. `session_messages` has no `is_demo` column (schema v1); a message's demo status comes from its parent session.
 
 **Session source health (schema v2, 2026-11-02):**
 - `hosts.provider_error_since` is written **only** by the security-definer `host_heartbeat(…, p_provider_ok)` for the caller's own active host.
@@ -137,6 +137,9 @@
 5. **Brute-forcing pairing codes:** there are 32¹² possible codes and each lasts 10 minutes, so this is impractical. The `pair-host` function has no per-IP limit.
 6. **Company policy:** Remote Control is disabled by your organisation. Don't build a relay or any other mechanism that recreates it. Any cloud use, even metadata-only BYOS, should be cleared with IT first.
 7. **Supply chain:** dependencies are pinned by `package-lock.json`. npm blocked the `esbuild` install script, which isn't needed.
+8. **Sign-in tokens in `localStorage`, CSP report-only at first (audit F4).** supabase-js keeps the session in web storage, and the first deployment ships CSP as `Content-Security-Policy-Report-Only` until DEPLOYMENT.md step 10 enforces it. Until then any XSS could read the tokens and take over the account, including pairing an attacker's host. No XSS sink has been found.
+9. **The transcript rule trusts loopback (audit F8).** `isLoopbackUrl` (`packages/domain/src/content-guard.ts`) accepts `localhost`, any `127.x.x.x` address and `::1` (also written `[::1]`), so an SSH tunnel or port forward to a remote database passes it. The second control is the database: hosted projects refuse `session_messages` inserts while `app_meta.transcripts_enabled` is false.
+10. **The pairing command goes through the clipboard (audit F9).** The Hosts page copies it with `navigator.clipboard.writeText`, so it can land in OS clipboard history or a synced clipboard. Codes last 10 minutes and are single-use. Accepted.
 
 ## Before enabling real Claude Code data
 

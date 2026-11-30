@@ -95,11 +95,13 @@ describe("Supabase listSessions", () => {
     return { api, sessionsUrl };
   }
 
-  it("asks for one row past the limit, newest activity first with no activity last, then by id", async () => {
+  it("asks for one row past the limit, most recently updated first, then by id", async () => {
     const { api, sessionsUrl } = stubSessions([row(1)]);
     await api.listSessions();
     expect(sessionsUrl().searchParams.get("limit")).toBe(String(SESSION_LIST_LIMIT + 1));
-    expect(sessionsUrl().searchParams.get("order")).toBe("last_activity_at.desc.nullslast,id.asc");
+    // Not by last_activity_at: a live Claude Code session has none (null), so it
+    // would sort below every ended one and be the first cut from a capped list (QA H1).
+    expect(sessionsUrl().searchParams.get("order")).toBe("updated_at.desc,id.asc");
   });
 
   it("returns the limit and reports the cut when more sessions exist", async () => {
@@ -139,8 +141,8 @@ describe("demo listSessions", () => {
     const api = createDemoApi({ tickMs: 0, seed: 7 });
     expect(api.sessionList?.gaps()).toBeNull();
     const rows = await api.listSessions();
-    const activity = rows.map((r) => r.last_activity_at ?? "");
-    expect(activity).toEqual([...activity].sort().reverse());
+    const expected = [...rows].sort((a, b) => b.updated_at.localeCompare(a.updated_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    expect(rows.map((r) => r.id)).toEqual(expected.map((r) => r.id));
     expect(api.sessionList?.gaps()).toBe(NO_SESSION_LIST_GAPS);
     await api.signOut();
     expect(api.sessionList?.gaps()).toBeNull();

@@ -22,10 +22,25 @@ import { createClaudeCodeProvider } from "../src/providers/claude-code.js";
  */
 
 const NODE = process.execPath;
-const OPTS: BoundedRunOptions = { timeoutMs: 5_000, maxStdoutBytes: 64 * 1024, step: "agents", killGraceMs: 200 };
+// A default deadline far past any bound below and the test timeout, so a run that
+// ignored its own timeoutMs and fell back to this one fails instead of passing.
+const OPTS: BoundedRunOptions = { timeoutMs: 60_000, maxStdoutBytes: 64 * 1024, step: "agents", killGraceMs: 200 };
 
 function node(script: string, opts: Partial<BoundedRunOptions> = {}, extra: string[] = []): Promise<CommandResult> {
   return runBounded(NODE, ["-e", script, ...extra], { ...OPTS, ...opts });
+}
+
+/**
+ * Spawning Node on a loaded machine can take seconds, so wall-clock bounds are
+ * the run's own deadline plus the kill grace plus this margin, not a tight
+ * figure. The scripts below never exit on their own: a run that ignored its
+ * deadline would hang until the test timeout (15 s), so the bound still tells
+ * "settled at the deadline" from "hung".
+ */
+const LOAD_MARGIN_MS = 6_000;
+
+function expectSettledBy(start: number, timeoutMs: number): void {
+  expect(Date.now() - start).toBeLessThan(timeoutMs + (OPTS.killGraceMs ?? 0) + LOAD_MARGIN_MS);
 }
 
 async function rejection(p: Promise<unknown>): Promise<ClaudeCommandError> {
@@ -54,7 +69,7 @@ describe("runBounded", { timeout: 15_000 }, () => {
   });
 
   it("closes stdin, so a prompt for input can't block the read", async () => {
-    const r = await node("process.stdin.on('end',()=>process.stdout.write('eof'));process.stdin.resume()", { timeoutMs: 3_000 });
+    const r = await node("process.stdin.on('end',()=>process.stdout.write('eof'));process.stdin.resume()", { timeoutMs: 10_000 }); // a backstop only; generous for a slow spawn
     expect(r).toEqual({ stdout: "eof", exitCode: 0 });
   });
 
@@ -77,29 +92,29 @@ describe("runBounded", { timeout: 15_000 }, () => {
   it("rejects with output_too_large once stdout passes the cap, and stops the process", async () => {
     const start = Date.now();
     const err = await rejection(node("const s='x'.repeat(4096);setInterval(()=>process.stdout.write(s),1)", { maxStdoutBytes: 1024 }));
-    expect(err.kind).toBe("output_too_large");
-    expect(Date.now() - start).toBeLessThan(5_000);
+    expect(err.kind).toBe("output_too_large"); // the cap, not the deadline, stopped it
+    expectSettledBy(start, 0);
   });
 
   it("rejects with timeout at the deadline", async () => {
     const start = Date.now();
     const err = await rejection(node("setInterval(()=>{},1000)", { timeoutMs: 300 }));
     expect(err).toMatchObject({ kind: "timeout", category: "timeout", message: "claude agents --json timed out." });
-    expect(Date.now() - start).toBeLessThan(5_000);
+    expectSettledBy(start, 300);
   });
 
   it("settles at the deadline even when the process ignores SIGTERM", async () => {
     const start = Date.now();
     const err = await rejection(node("process.on('SIGTERM',()=>{});process.stdout.write('[');setInterval(()=>{},1000)", { timeoutMs: 300 }));
     expect(err.kind).toBe("timeout");
-    expect(Date.now() - start).toBeLessThan(5_000);
+    expectSettledBy(start, 300);
   });
 
   it("kills the process after the deadline (SIGKILL after the grace period if SIGTERM is ignored)", async () => {
     const pidFile = join(mkdtempSync(join(tmpdir(), "tavro-runner-")), "pid");
     const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));process.on('SIGTERM',()=>{});setInterval(()=>{},1000)`;
     // The deadline leaves room for a slow Node start under a loaded test run.
-    await rejection(node(script, { timeoutMs: 3_000 }));
+    await rejection(node(script, { timeoutMs: 8_000 }));
     const pid = Number(readFileSync(pidFile, "utf8"));
     const alive = () => {
       try {

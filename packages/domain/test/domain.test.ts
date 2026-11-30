@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkSchemaCompat,
+  sessionDisplayTitle,
   compareByAttention,
   diffObservations,
   displayStatus,
@@ -147,6 +148,7 @@ describe("filtering and ordering", () => {
     title: "Refactor billing",
     project_label: "OpkeyStack",
     last_activity_at: ago(1000),
+    updated_at: ago(86_400_000),
   };
   it("filters by status, provider, host, project and search text", () => {
     expect(matchesFilter(base, { statuses: ["running"] })).toBe(true);
@@ -239,6 +241,14 @@ describe("filtering and ordering", () => {
     expect(order("project")).toEqual(["s-wait", "s-done-new", "s-run", "s-ended", "s-done-old"]);
   });
 
+  it("orders a session with no activity time by its last update instead of last (QA H1)", () => {
+    // A live Claude Code session has no activity time; its row is rewritten at least every few minutes.
+    const live: SortableSession = { ...base, id: "s-live", last_activity_at: null, updated_at: ago(20_000) };
+    const ids = (sort: SessionSort) => sortSessions([...list, live], sort).map((s) => s.id);
+    expect(ids("recent")).toEqual(["s-done-new", "s-live", "s-run", "s-wait", "s-done-old", "s-ended"]);
+    expect(ids("attention")).toEqual(["s-wait", "s-done-new", "s-done-old", "s-live", "s-run", "s-ended"]);
+  });
+
   it("does not mutate its input", () => {
     const before = list.map((s) => s.id);
     sortSessions(list, "recent");
@@ -298,5 +308,15 @@ describe("relativeTime", () => {
     expect(relativeTime(ago(10_000), now)).toBe("just now");
     expect(relativeTime(ago(5 * 60_000), now)).toBe("5m ago");
     expect(relativeTime(ago(3 * 3600_000), now)).toBe("3h ago");
+  });
+});
+
+describe("sessionDisplayTitle (P2-2)", () => {
+  it("uses the title, else a generated label from the id's tail, never the raw id", () => {
+    const id = "0190a3c4-7d2e-7b11-9f00-1234abcd5678";
+    expect(sessionDisplayTitle({ title: "Fix login", external_id: id })).toBe("Fix login");
+    expect(sessionDisplayTitle({ title: null, external_id: id })).toBe("Session abcd5678");
+    expect(sessionDisplayTitle({ title: "", external_id: id })).toBe("Session abcd5678");
+    expect(sessionDisplayTitle({ title: null, external_id: "abc" })).toBe("Session abc");
   });
 });

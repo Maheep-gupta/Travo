@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PairHostResponse } from "@mc/contracts";
 import { z } from "zod";
@@ -18,7 +18,20 @@ export function credentialsPath(dataDir: string): string {
 export async function saveCredentials(dataDir: string, creds: HostCredentials): Promise<string> {
   const file = credentialsPath(dataDir);
   await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(HostCredentials.parse(creds), null, 2), { mode: 0o600 });
+  // A new file renamed over the old one: `mode` applies only when a file is
+  // created, so rewriting a looser host.json in place would keep its permissions.
+  const tmp = `${file}.${process.pid}.tmp`;
+  // A stale temp file (crashed run) or a planted symlink is removed, then "wx"
+  // (O_CREAT|O_EXCL) creates a fresh file, so `mode` always applies and no link is followed.
+  await rm(tmp, { force: true });
+  try {
+    await writeFile(tmp, JSON.stringify(HostCredentials.parse(creds), null, 2), { mode: 0o600, flag: "wx" });
+    await chmod(tmp, 0o600);
+    await rename(tmp, file);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {}); // keep the original error
+    throw e;
+  }
   return file;
 }
 

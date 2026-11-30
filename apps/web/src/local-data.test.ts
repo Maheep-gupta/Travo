@@ -3,7 +3,7 @@
 // arrival removes the previous one's.
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "@mc/api-client/demo";
-import { AlertStore, alertStorageKey, notificationBurstKey } from "./alert-store.js";
+import { AlertStore, alertStorageKey, alertsLostKey, notificationBurstKey } from "./alert-store.js";
 import { clearLocalTavroData, forgetUserLocalData, lastUserKey, noteSignedInUser } from "./local-data.js";
 
 const NAMES_PREFIX = "tavro.systemNotificationNames.v1:";
@@ -14,6 +14,7 @@ function seed(storage: MemoryStorage, backend: string, userId: string): void {
   storage.setItem(alertStorageKey(backend, userId), '[{"id":"x"}]');
   storage.setItem(NAMES_PREFIX + alertStorageKey(backend, userId), "on");
   storage.setItem(notificationBurstKey(alertStorageKey(backend, userId)), BURST);
+  storage.setItem(alertsLostKey(alertStorageKey(backend, userId)), "3");
 }
 
 describe("noteSignedInUser", () => {
@@ -47,9 +48,11 @@ describe("noteSignedInUser", () => {
     expect(storage.getItem(alertStorageKey("supabase", "a"))).toBeNull();
     expect(storage.getItem(NAMES_PREFIX + alertStorageKey("supabase", "a"))).toBeNull();
     expect(storage.getItem(notificationBurstKey(alertStorageKey("supabase", "a")))).toBeNull();
+    expect(storage.getItem(alertsLostKey(alertStorageKey("supabase", "a")))).toBeNull();
     // B's own data and the device-wide switch stay.
     expect(storage.getItem(alertStorageKey("supabase", "b"))).toBe('[{"id":"x"}]');
     expect(storage.getItem(notificationBurstKey(alertStorageKey("supabase", "b")))).toBe(BURST);
+    expect(storage.getItem(alertsLostKey(alertStorageKey("supabase", "b")))).toBe("3");
     expect(storage.getItem("tavro.systemNotifications.v1")).toBe("on");
   });
 
@@ -86,8 +89,10 @@ describe("clearLocalTavroData", () => {
     seed(storage, "supabase", "b");
     clearLocalTavroData(storage, new AlertStore(storage, alertStorageKey("supabase", "a")), "supabase", "a");
     expect(storage.getItem(notificationBurstKey(alertStorageKey("supabase", "a")))).toBeNull();
+    expect(storage.getItem(alertsLostKey(alertStorageKey("supabase", "a")))).toBeNull();
     expect(storage.getItem(NAMES_PREFIX + alertStorageKey("supabase", "a"))).toBeNull();
     expect(storage.getItem(notificationBurstKey(alertStorageKey("supabase", "b")))).toBe(BURST);
+    expect(storage.getItem(alertsLostKey(alertStorageKey("supabase", "b")))).toBe("3");
   });
 });
 

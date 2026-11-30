@@ -260,11 +260,9 @@ export function createDemoApi(opts: DemoApiOptions = {}): TavroApi {
     },
     async listSessions(options) {
       requireUser(options);
-      // The Supabase backend's rule: most recent activity first (none yet last), then id, capped at the limit.
+      // The Supabase backend's rule: most recently updated first, then id, capped at the limit.
       const token = sessionList.begin();
-      const all = [...sessions.values()].sort(
-        (a, b) => (b.last_activity_at ?? "").localeCompare(a.last_activity_at ?? "") || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-      );
+      const all = [...sessions.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       sessionList.report(token, { truncated: all.length > SESSION_LIST_LIMIT, dropped: 0 });
       return all.slice(0, SESSION_LIST_LIMIT);
     },

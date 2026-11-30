@@ -7,6 +7,9 @@ coverage/
 !.env.example
 # Connector credentials and state (host password lives here)
 apps/connector/.data/
+# Host credentials wherever MC_DATA_DIR points (and their temp files mid-write)
+**/host.json
+**/host.json.*.tmp
 # Supabase local artefacts
 supabase/.branches/
 supabase/.temp/

@@ -127,11 +127,12 @@ To the backend, every failure means `provider_ok = false`, and since schema v4 (
 
 It never prints titles, ids or paths, and exits with code 1 on failure. It refuses to run while `REAL_ADAPTER_ENABLED` is false.
 
-### Not wired yet (needs changes outside the provider)
+### Wiring status
 
-- `cli.ts` `run` always constructs `MockProvider`. Enabling the adapter needs `config.MC_PROVIDER === "claude-code" ? createClaudeCodeProvider({ log }) : new MockProvider()`.
-- There is no config for the executable path or the title policy yet. Proposed: `MC_CLAUDE_PATH` (absolute, validated by `validateClaudeCommand`) and `MC_CLAUDE_SESSION_TITLES`.
-- The connector keeps only the error message, not `kind` or `category`. Proposed: keep `category` on `ProviderError`, so a diagnostics surface can show it without matching strings.
+- **Wired:** `cli.ts` `run` constructs `createClaudeCodeProvider({ log })` when `MC_PROVIDER=claude-code`, otherwise `MockProvider`. `loadConfig` still refuses `claude-code` while `REAL_ADAPTER_ENABLED` is false, so that branch can't run in this build.
+- **Wired:** `ProviderError` keeps the failure `category` (`providerFailureCategory` in `connector.ts`), and the heartbeat sends it as `provider_error_kind` (see above).
+- **Not wired:** there is no config for the executable path or the title policy. `run` and `doctor` always use `claude` from `PATH` and the default `generated` titles. Proposed: `MC_CLAUDE_PATH` (absolute, validated by `validateClaudeCommand`) and `MC_CLAUDE_SESSION_TITLES`.
+- **Known blocker on Windows:** a global npm install provides `claude.cmd`, which the adapter refuses as `batch_shim` (`claude-code-process.ts`; Node can't run `.cmd`/`.bat` without a shell). Until `MC_CLAUDE_PATH` exists, the adapter only works on Windows where a native `claude.exe` (or `.com`) is on `PATH` (`resolveOnPath` skips `.cmd`/`.bat`). Check this at step 1 of the checklist below.
 
 ### Before enabling: live verification checklist
 

@@ -14,7 +14,7 @@ npm run e2e -w @mc/web
 - **Offline and deterministic.** It uses demo mode only, which is a seeded simulator. It never contacts the public internet or a Supabase project. A temporary Chrome profile is created and deleted on every run, and the server is closed in a `finally` block.
 - **Fault injection.** The harness calls `/__e2e/fail?pattern=<regex>`, after which the server answers matching `/assets/*` requests with HTTP 503. This is a genuine failed chunk download from the app's point of view, and it needs no test hooks in the app.
 
-## What it covers (85 checks)
+## What it covers (140 checks)
 
 - **Dashboard:** filtering by state chip, by the "Need you" overview card, by search and by integration, separately and combined, plus the empty states. At 360px, the "Filters and sort" disclosure (aria-expanded, aria-controls, opening and closing the panel).
 - **Navigation:** opening details, Back and Forward, deep links, and unknown routes.
@@ -23,9 +23,9 @@ npm run e2e -w @mc/web
 - **Page failure (regression):** a lazily loaded page whose chunk fails shows "Couldn't load this page" inside the app shell. Retry keeps showing the error while the download still fails. Navigating away clears it, and after the network recovers, Retry loads the page without a full reload.
 - **Startup failure:** if the Supabase backend chunk fails after Connect, the app shows its own "Couldn't start" screen.
 - **Layout and accessibility** on the dashboard, a session page, Hosts, Settings and the setup checklist:
-  - no horizontal overflow at 360px and 390px
-  - accessible names on every control
-  - visible focus indicators
+  - at 360, 390, 768 and 1280px, per page: no horizontal overflow
+  - accessible names on every control (aria-label, aria-labelledby, `label[for]`, wrapping label, title), selects and search fields included
+  - visible focus indicators: focusing must change the outline or box-shadow, so a card's resting shadow doesn't count
   - text labels on every status
 
 ## What it does NOT cover

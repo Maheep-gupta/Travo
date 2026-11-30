@@ -72,8 +72,14 @@ export function forgetAlerts(store: AlertStore): void {
   closeSystemNotifications();
 }
 
-export function alertHref(alert: Pick<StoredAlert, "sessionId">): string {
-  return alert.sessionId ? `/sessions/${encodeURIComponent(alert.sessionId)}` : "/hosts";
+/** How many alerts the cap removed since the list was last cleared. */
+export function useAlertsLost(): number {
+  const store = useAlertStore();
+  return useSyncExternalStore(store.subscribe, store.lost);
+}
+
+export function alertHref(alert: Pick<StoredAlert, "sessionId" | "hostId">): string {
+  return alert.sessionId ? `/sessions/${encodeURIComponent(alert.sessionId)}` : `/hosts/${encodeURIComponent(alert.hostId)}`;
 }
 
 /** Whether every row belongs to `userId` (rows carry their owner, set by the database). */

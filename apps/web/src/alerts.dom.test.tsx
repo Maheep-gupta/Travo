@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACCOUNT_CHANGED_MESSAGE, ApiError, type AuthUser, type ChangeTopic, type ReadOptions, type SignOutResult, type TavroApi } from "@mc/api-client/demo";
 import type { HostRow, NotificationPrefs, PairingTicket, SessionEventRow, SessionMessageRow, SessionRow, SessionStatus } from "@mc/contracts";
 import { MAX_SCHEMA_VERSION } from "@mc/contracts/constants";
-import type { TavroAlert } from "@mc/domain";
+import { MAX_STORED_ALERTS, type TavroAlert } from "@mc/domain";
 import { AlertStore, alertStorageKey } from "./alert-store.js";
 import { userKey } from "./hooks.js";
 import { AlertsProvider, useAlerts } from "./alerts-context.js";
@@ -738,6 +738,7 @@ describe("AlertsPage", () => {
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/sessions/:id" element={<SessionRoute />} />
             <Route path="/hosts" element={<p>Hosts route</p>} />
+            <Route path="/hosts/:id" element={<p>Host route</p>} />
           </Routes>
         </AlertsProvider>
       </ApiReady>,
@@ -766,11 +767,11 @@ describe("AlertsPage", () => {
     expect(screen.getAllByRole("listitem").map((li) => li.classList.contains("unread"))).toEqual([true, false, true]);
   });
 
-  it("links session alerts to the session and host alerts to hosts", async () => {
+  it("links session alerts to the session and host alerts to their host", async () => {
     await renderPrefilled();
     const [first, second] = alertLinks();
     expect(first?.getAttribute("href")).toBe(`/sessions/${S2}`);
-    expect(second?.getAttribute("href")).toBe("/hosts");
+    expect(second?.getAttribute("href")).toBe(`/hosts/${HOST}`);
 
     fireEvent.click(first as HTMLElement);
     expect(await screen.findByText(`Session route ${S2}`)).toBeTruthy();
@@ -972,6 +973,14 @@ describe("AlertsPage", () => {
       await waitFor(() => expect(names()).toEqual(["Name unavailable", "Fix login"]), { timeout: 5000 });
     });
 
+    // L7: the same display title as everywhere else; an empty title never renders blank.
+    it("names an untitled session like the dashboard does, never blank", async () => {
+      api.sessions = [{ ...sessionRow(S1, "", "running"), project_label: "web" }];
+      prefillAlerts([failed]);
+      renderPage();
+      await waitFor(() => expect(names()).toEqual([`Session ${S1.slice(-8)}`]), { timeout: 5000 });
+    });
+
     it("says no longer listed only when the loaded list lacks the id", async () => {
       const goneSession: TavroAlert = { ...failed, id: "a-gone", sessionId: "00000000-0000-4000-8000-000000000199" };
       const goneHost: TavroAlert = { ...hostDown, id: "a-gone-host", hostId: "00000000-0000-4000-8000-0000000000b9", at: "2026-10-29T09:00:00.000Z" };
@@ -985,7 +994,34 @@ describe("AlertsPage", () => {
     renderPage();
     const empty = await screen.findByRole("heading", { name: "No alerts" }, { timeout: 5000 });
     expect(within(empty.parentElement as HTMLElement).getByText(/shows up here/)).toBeTruthy();
+    // P2-3: no promise of approval, failure or completion alerts from real sessions.
+    expect(within(empty.parentElement as HTMLElement).getByText(/come from demo data today: Claude Code reports only working and waiting/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  });
+
+  // P1-4: alerts the cap removed used to vanish silently, and "N total" read as complete.
+  it("says when older alerts were removed to stay within the cap, until the list is cleared", async () => {
+    prefillAlerts(Array.from({ length: MAX_STORED_ALERTS + 3 }, (_, i) => ({ ...failed, id: `cap${i}`, at: new Date(Date.parse(T0) + i * 60_000).toISOString() })));
+    renderPage();
+    const notice = await screen.findByText(`3 older alerts were removed to stay within ${MAX_STORED_ALERTS}.`, {}, { timeout: 5000 });
+    expect(notice).toBeTruthy();
+    const heading = screen.getByRole("heading", { level: 2, name: new RegExp(`${MAX_STORED_ALERTS} unread`) });
+    expect(heading.textContent).toContain(`· ${MAX_STORED_ALERTS} kept`);
+    // L8: read-first eviction can keep older unread alerts over newer read ones, so never "latest".
+    expect(heading.textContent).not.toContain("latest");
+    expect(heading.textContent).not.toContain("total");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm clear all" }));
+    expect(screen.queryByText(/older alerts were removed/)).toBeNull();
+  });
+
+  it("says total when nothing was removed", async () => {
+    prefillAlerts([failed]);
+    renderPage();
+    const heading = await screen.findByRole("heading", { level: 2, name: /1 unread/ }, { timeout: 5000 });
+    expect(heading.textContent).toContain("1 total");
+    expect(screen.queryByText(/older alerts? (was|were) removed/)).toBeNull();
   });
 });
 
@@ -1004,5 +1040,29 @@ describe("Shell unread indicator", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Mark all read" }, { timeout: 5000 }));
     await waitFor(() => expect(document.title).toBe("Tavro"));
     expect(screen.getAllByRole("link", { name: "Alerts" })).toHaveLength(2);
+  });
+});
+
+describe("Shell Sessions tab", () => {
+  // P2-4: the tab always went to "/", dropping the dashboard's filters.
+  it("returns to the dashboard's last filters, and is current only on the dashboard", async () => {
+    renderApp(<App />, "/?state=failed&q=login");
+    const sessionsTabs = () => screen.getAllByRole("link", { name: "Sessions" });
+    await waitFor(() => expect(sessionsTabs()).toHaveLength(2), { timeout: 5000 });
+    for (const tab of sessionsTabs()) {
+      expect(tab.getAttribute("href")).toBe("/?state=failed&q=login");
+      expect(tab.getAttribute("aria-current")).toBe("page");
+    }
+
+    fireEvent.click(screen.getAllByRole("link", { name: "Alerts" })[0] as HTMLElement);
+    await screen.findByRole("heading", { level: 1, name: "Alerts" }, { timeout: 5000 });
+    for (const tab of sessionsTabs()) {
+      expect(tab.getAttribute("href")).toBe("/?state=failed&q=login");
+      expect(tab.getAttribute("aria-current")).toBeNull();
+    }
+
+    // The brand link still goes to the unfiltered dashboard, which the tab then follows.
+    fireEvent.click(screen.getByRole("link", { name: "Tavro, sessions" }));
+    await waitFor(() => expect(sessionsTabs()[0]?.getAttribute("href")).toBe("/"));
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "@mc/api-client/demo";
-import { planNotifications, summarizeAlerts, type TavroAlert } from "@mc/domain";
-import { AlertStore, alertStorageKey, notificationBurstKey } from "./alert-store.js";
+import { planNotifications, summarizeAlerts, MAX_STORED_ALERTS, type TavroAlert } from "@mc/domain";
+import { AlertStore, alertStorageKey, alertsLostKey, notificationBurstKey } from "./alert-store.js";
 import {
   closeSystemNotifications,
   closeSystemSingles,
@@ -114,6 +114,42 @@ describe("AlertStore", () => {
     const throwing = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => undefined };
     const store = new AlertStore(throwing, KEY);
     expect(store.add([alert("a")])).toHaveLength(1);
+  });
+
+  // P1-4: alerts pushed out by the cap are counted, per user, so the list never reads as complete.
+  it("counts alerts lost to the cap, shares the count across tabs and forgets it on clear", () => {
+    const storage = new MemoryStorage();
+    const store = new AlertStore(storage, KEY);
+    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => alert(`${prefix}${i}`, new Date(Date.UTC(2026, 9, 29, 0, i)).toISOString()));
+    expect(store.lost()).toBe(0);
+    store.add(many("a", MAX_STORED_ALERTS + 3));
+    expect(store.lost()).toBe(3);
+    store.add(many("b", 2));
+    expect(store.lost()).toBe(5);
+    expect(storage.getItem(alertsLostKey(KEY))).toBe("5");
+    // Another user's count is separate; a reload reads it back.
+    expect(new AlertStore(storage, alertStorageKey("demo", "u2")).lost()).toBe(0);
+    expect(new AlertStore(storage, KEY).lost()).toBe(5);
+
+    // Another tab's change arrives through the storage event.
+    const tabB = new AlertStore(storage, KEY);
+    let fire: ((e: StorageEvent) => void) | undefined;
+    tabB.syncAcrossTabs({ addEventListener: (_: string, l: (e: StorageEvent) => void) => (fire = l), removeEventListener: vi.fn() } as unknown as Window);
+    store.add(many("c", 1));
+    fire?.({ key: alertsLostKey(KEY) } as StorageEvent);
+    expect(tabB.lost()).toBe(6);
+
+    store.clear();
+    expect(store.lost()).toBe(0);
+    expect(storage.getItem(alertsLostKey(KEY))).toBeNull();
+  });
+
+  it("reads a malformed lost count as zero", () => {
+    const storage = new MemoryStorage();
+    for (const bad of ["-2", "x", "1.5", "1e9999"]) {
+      storage.setItem(alertsLostKey(KEY), bad);
+      expect(new AlertStore(storage, KEY).lost()).toBe(0);
+    }
   });
 });
 

@@ -1,14 +1,14 @@
 # Tavro gap analysis (requirements traceability matrix)
 
 **Requirements source:** `docs/PRODUCT_SPEC.md` v1.0. Requirement IDs are the spec section numbers (D-016).
-**Last updated:** 2026-11-12, seventh cycle. This version includes a full spec audit by the product-manager role, which corrected several earlier claims, marked ✱.
+**Last updated:** 2026-11-30, Phase 1 of the final completion audit (`docs/FINAL_COMPLETION_AUDIT.md` is the current, verified status; where they differ, the audit wins). This version includes a full spec audit by the product-manager role, which corrected several earlier claims, marked ✱.
 **Owner:** product-manager role; statuses are updated by the main session after integrating each cycle.
-**Test baseline:** `npm run check:release` passes. That covers typecheck, lint, the build, bundle budgets and 1349 tests:
+**Test baseline (2026-11-30):** typecheck, lint, build and bundle budgets pass; 1423 tests pass (1 skipped on Windows) with `--maxWorkers=2`:
 - unit;
 - component (jsdom, with axe but no colour contrast);
 - 79 SQL-level tests in PGlite (D-021), which are **not** `test:db`.
 
-`test:db` has never run (Docker is blocked). `test:e2e` has never run (browser automation is blocked).
+`test:db` has never run (Docker is blocked). `test:e2e` runs: 140/140 checks passed on 2026-11-30 in headless desktop Chrome, with synthetic events on demo data at 360, 390, 768 and 1280 px. That is not device, keyboard or screen-reader verification.
 
 ## Status labels (founder directive of 2026-11-03)
 - Not started · In progress · Implemented
@@ -159,6 +159,31 @@ Done: G1–G21. G13 finished 2026-11-03 (partial data D-023, sleep/resume D-024)
 | G31 | Axe on AlertsPage and HostPage; token contrast test | S | **Done 2026-11-03** |
 | G32 | Review follow-ups | S | LOW-3, LOW-4 and the shared `isKeyRejection` **done 2026-11-03**. L2, L3, I1 and I3 **done 2026-11-12**; every read and write the app makes is now pinned to the signed-in user (`asUser`). |
 | G33 | Control borders below 3:1 non-text contrast | S | Design decision: raising `--line-strong` changes every border. **Done 2026-11-12**: separate `--control-line` token. |
+
+## Phase 1 of the audit (2026-11-30)
+
+Fixed with regression tests, each shown failing before the fix. IDs are from `FINAL_COMPLETION_AUDIT.md` section C.
+
+| ID | Spec | Now |
+|---|---|---|
+| P0-3 | 3.1, 1.2 | The headline never says "All clear", "Nothing needs you" or "No sessions yet" on a truncated or partly unreadable list; counts become lower bounds. Unit + jsdom. |
+| P0-4 | 10.3 | An ended session keeps its title, project, start time, capabilities, summary and last activity, also after a connector restart. MemoryTransport now merges columns like PostgREST. Unit. |
+| P0-5 | 11.2, 11.3 | Simulated (`is_demo`) sessions in a real project never complete setup; if rows were unreadable or capped, the step says it can't tell. Unit + jsdom. |
+| P1-2 | 17 | The connector writes a session only on change or every 5 min (plus every cycle while writes are being refused); the web coalesces Realtime refetches to at most one per 2 s per tab; `loadKnownSessions` skips ended sessions; the list is ordered by `updated_at`, so live sessions with no activity time aren't cut first. Budget in QUALITY.md. Unit + jsdom. |
+| P1-4 | 5.4, 5.5 | Read alerts are evicted before unread ones; a batch over 50 keeps its newest; the Alerts page says how many were removed (`tavro.alertsLost.v1`, D-018). Unit + jsdom. |
+| P1-5 | 12 | The Integrations card is built from provider data and each host's non-ended sessions; nothing claims Claude Code is active. jsdom. |
+| P1-8 | 7.3, 15 | `host.json` is written with an exclusive create after removing stale temp files, then renamed; `MC_DATA_DIR` inside the repo (other than `.data`) is refused; `**/host.json` is git-ignored. Unit (the POSIX permission test is skipped on Windows). |
+| P2-1 | 3.2 | Last activity is never invented as "now"; the UI shows "unknown" when it's missing. |
+| P2-2 | 3.2 | No raw ids as titles (`sessionDisplayTitle`), including on the Alerts page. |
+| P2-3 | 1.2, 5.2, 12 | Copy no longer promises approval, completion or failure from real Claude Code; the session page explains polling; the Hosts page says Tavro never sends commands. |
+| P2-4 | 3.3, 5.5 | Host alerts open the host page; the Sessions tab keeps the dashboard filters (in memory). |
+| P2-5 | 13.3, 18.5 | The e2e focus-ring and accessible-name checks no longer false-pass (each proven by a deliberate break). Widths 768 and 1280 added. The new focus check found a real bug: attention cards lost their focus ring. Fixed. |
+| P2-6 | 13.1, 13.3 | Reduced motion and press feedback are tested against the stylesheet; D-028 records dark-first design with a System default. |
+| P2-7 | 18.6 | The jsdom warm-up runs in one setup hook; the process tests are load-tolerant and still catch an ignored per-call timeout. |
+| P2-8 | 22 | Docs match the code (INTEGRATIONS, DEPLOYMENT, SECURITY, QUALITY, PHONE_ACCESS, README). |
+| P2-10 | 13.2 | Hover styles apply only to fine pointers; there's a tap highlight replacement and visible `:active` states. Not seen on a touch device. |
+
+Still open locally: P2-9 (a rehearsed migration rollback needs a scratch project) and P2-11 (splitting large components). The L4 reappearance gap is documented in `connector.ts`.
 
 ## Founder decisions pending
 1. Licence. The public repo has none, so it's all rights reserved.
